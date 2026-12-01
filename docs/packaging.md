@@ -34,6 +34,49 @@ when MySQL or MariaDB is selected.
 SQLite works in process; PostgreSQL, MySQL and MariaDB need a database server
 to connect to (the package supplies the client library, not a running server).
 
+## Verify a published release
+
+The **Test release installation** workflow runs after publication on Windows
+with vcpkg and MSVC and on Linux with Conan and Clang 18. Both jobs build a
+standalone SQLite application against the installed package and check its CRUD
+output with CTest. To repeat the check in GitHub Actions, dispatch **Test
+release installation** with the published tag.
+
+To run the same check locally, clone the published tag into a fresh checkout
+and install the Python tools. Run the fetch command with an authenticated
+GitHub CLI. It verifies the tag, commit, and assets before installation.
+
+On Windows, use the Visual Studio 2026 Developer PowerShell:
+
+```powershell
+git clone --branch v0.6.0 https://github.com/wsekta/orm-cxx.git orm-cxx-release
+cd orm-cxx-release
+python -m pip install -r tools/requirements-packaging.txt cmake==3.31.6
+$env:GITHUB_REPOSITORY = 'wsekta/orm-cxx'
+$env:RELEASE_TAG = 'v0.6.0'
+python scripts/publish_packages.py fetch --distribution build/release-assets
+git submodule update --init externals/vcpkg
+./externals/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+python scripts/check_release_install.py --tag $env:RELEASE_TAG --manager vcpkg --distribution build/release-assets
+```
+
+On Ubuntu 24.04 with `clang-18`, `clang-tools-18`, `g++-14` and `python3-venv` installed:
+
+```sh
+git clone --branch v0.6.0 https://github.com/wsekta/orm-cxx.git orm-cxx-release
+cd orm-cxx-release
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r tools/requirements-packaging.txt cmake==3.31.6
+export GITHUB_REPOSITORY=wsekta/orm-cxx RELEASE_TAG=v0.6.0
+python scripts/publish_packages.py fetch --distribution build/release-assets
+CC=clang-18 CXX=clang++-18 python scripts/check_release_install.py --tag "$RELEASE_TAG" --manager conan --distribution build/release-assets
+```
+
+The script uses the published recipes and builds the quickstart in a fresh
+temporary project. A passing run reports the release tag, commit, compiler,
+package manager, and CTest result.
+
 ## Consume from vcpkg after acceptance
 
 Add an `orm-cxx` dependency to the application's `vcpkg.json`:

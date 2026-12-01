@@ -181,7 +181,7 @@ def release_notes(metadata):
     )
 
 
-def fetch_published_release(distribution, tag, repository):
+def fetch_published_release(distribution, tag, repository, expected_commit=None):
     if not isinstance(tag, str) or not re.fullmatch(
             r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
         raise ValueError("Invalid release tag")
@@ -199,6 +199,8 @@ def fetch_published_release(distribution, tag, repository):
     state = gh_api(f"repos/{repository}/releases/tags/{tag}")
     validate_remote_release(state, tag, required, draft=False)
     commit = resolve_tag_commit(repository, tag)
+    if expected_commit is not None and commit != expected_commit:
+        raise ValueError(f"Published tag {tag} does not match the expected workflow SHA")
     for name in required:
         run("gh", "release", "download", tag, "--repo", repository,
             "--pattern", name, "--dir", distribution)
@@ -579,7 +581,8 @@ def main():
     distribution = args.distribution.resolve()
     if args.action == "fetch":
         fetch_published_release(distribution, os.environ.get("RELEASE_TAG"),
-                               os.environ.get("GITHUB_REPOSITORY"))
+                                os.environ.get("GITHUB_REPOSITORY"),
+                                os.environ.get("EXPECTED_RELEASE_COMMIT") or None)
         return
     metadata = json.loads((distribution / "release.json").read_text(encoding="utf-8"))
     if args.action == "release":

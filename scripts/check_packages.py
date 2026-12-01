@@ -14,11 +14,7 @@ import threading
 
 from prepare_packages import ROOT, extract_recipe_bundle, write_json
 from backend_profiles import BACKENDS, PROFILES, selected_backends
-
-
-def run(*command, cwd=None):
-    print("+", " ".join(map(str, command)), flush=True)
-    subprocess.run(list(map(str, command)), cwd=cwd, check=True)
+from check_release_install import installed_quickstart, run
 
 
 def stage_test_recipes(distribution, work, metadata, source_url):
@@ -74,6 +70,10 @@ def check_conan(args, metadata, work):
         "-o", f"orm-cxx/*:with_mariadb={'mariadb' in selected}",
         "-c", "tools.cmake.cmaketoolchain:generator=Ninja",
         "-c", "tools.build:jobs=2", *profile_options)
+    if args.test_quickstart:
+        with tempfile.TemporaryDirectory() as temporary:
+            installed_quickstart("conan", work, metadata["version"], Path(temporary), None,
+                                 conan_profile_options=profile_options)
 
 
 def check_vcpkg(args, metadata, work):
@@ -128,7 +128,12 @@ def main():
     parser.add_argument("--conan-setting", action="append", default=[], help="Additional Conan host setting")
     parser.add_argument("--conan-conf", action="append", default=[], help="Additional Conan configuration")
     parser.add_argument("--work", type=Path)
+    parser.add_argument("--test-quickstart", action="store_true", help="Run the release SQLite consumer too")
     args = parser.parse_args()
+    if args.test_quickstart and (args.backends != "sqlite" or
+                                 (args.manager == "vcpkg" and
+                                  (os.name != "nt" or args.triplet not in (None, "x64-windows-static")))):
+        parser.error("--test-quickstart requires SQLite with Conan or Windows vcpkg x64-windows-static")
     distribution = args.distribution.resolve()
     metadata = json.loads((distribution / "release.json").read_text(encoding="utf-8"))
     work = (args.work or ROOT / "build" / f"package-{args.manager}-{args.backends}").resolve()
@@ -144,6 +149,11 @@ def main():
             check_conan(args, metadata, work)
         else:
             check_vcpkg(args, metadata, work)
+            if args.test_quickstart:
+                with tempfile.TemporaryDirectory() as temporary:
+                    installed_quickstart("vcpkg", work, metadata["version"], Path(temporary),
+                                         args.vcpkg_root.resolve(),
+                                         installed_dir=work / "consumer-build/vcpkg_installed")
     finally:
         server.shutdown()
         server.server_close()

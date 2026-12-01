@@ -441,6 +441,23 @@ class PackageReleaseTests(unittest.TestCase):
                          set(self.required_release_assets(metadata)))
         self.assertTrue(all(call.args[2] == "download" for call in command.call_args_list))
 
+    def test_published_install_runs_after_publication_with_the_release_identity(self):
+        workflows = prepare.ROOT / ".github/workflows"
+        packages = publish.yaml.safe_load((workflows / "packages.yml").read_text(encoding="utf-8"))
+        smoke = publish.yaml.load((workflows / "test-release-install.yml").read_text(encoding="utf-8"),
+                                  Loader=publish.yaml.BaseLoader)
+        job = packages["jobs"]["test-published-install"]
+        self.assertEqual(job["needs"], ["prepare", "release"])
+        self.assertEqual(job["uses"], "./.github/workflows/test-release-install.yml")
+        self.assertEqual(job["with"]["tag"], "v${{ needs.prepare.outputs.version }}")
+        self.assertEqual(job["with"]["expected-commit"], "${{ github.sha }}")
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        self.assertIn("tag", smoke["on"]["workflow_dispatch"]["inputs"])
+        self.assertEqual(smoke["jobs"]["install"]["strategy"]["matrix"]["include"], [
+            {"os": "ubuntu-24.04", "manager": "conan"},
+            {"os": "windows-2025-vs2026", "manager": "vcpkg"},
+        ])
+
     def test_fetch_rejects_incomplete_release_and_corrupt_bundle(self):
         source = self.directory / "published-assets"
         metadata = prepare.prepare(source)
@@ -469,6 +486,18 @@ class PackageReleaseTests(unittest.TestCase):
                 publish.fetch_published_release(self.directory / "corrupt", metadata["tag"],
                                                  metadata["repository"])
         self.assertTrue(all(call.args[2] == "download" for call in command.call_args_list))
+
+    def test_fetch_rejects_tag_at_unexpected_commit_before_downloading_assets(self):
+        metadata = prepare.prepare(self.directory / "published-assets")
+        release = self.release_state(metadata, False, self.required_release_assets(metadata))
+        refs = [{"ref": f"refs/tags/{metadata['tag']}",
+                 "object": {"type": "commit", "sha": metadata["commit"]}}]
+        with patch.object(publish, "gh_api", side_effect=[release, refs]), \
+             patch.object(publish, "run") as command:
+            with self.assertRaisesRegex(ValueError, "expected workflow SHA"):
+                publish.fetch_published_release(self.directory / "wrong-commit", metadata["tag"],
+                                                metadata["repository"], "f" * 40)
+        command.assert_not_called()
 
     def test_fetch_missing_release_fails_before_asset_downloads(self):
         missing = subprocess.CalledProcessError(1, ["gh", "api"])
