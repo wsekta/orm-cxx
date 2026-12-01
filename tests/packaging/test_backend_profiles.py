@@ -29,7 +29,8 @@ class BackendProfileTests(unittest.TestCase):
 
     def test_conan_receives_four_explicit_options_for_every_subset(self):
         for profile in PROFILES:
-            args = Namespace(backends=profile, conan_profile="test", conan_setting=[], conan_conf=[])
+            args = Namespace(backends=profile, conan_profile="test", conan_setting=[], conan_conf=[],
+                             test_quickstart=False)
             with self.subTest(profile=profile), patch.object(check_packages, "run") as run:
                 check_packages.check_conan(args, {"version": "0.5.0"}, Path("work"))
                 command = run.call_args.args

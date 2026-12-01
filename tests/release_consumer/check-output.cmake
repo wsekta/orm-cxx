@@ -1,0 +1,7 @@
+execute_process(COMMAND "${APP}" OUTPUT_VARIABLE actual COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${EXPECTED}" expected)
+string(REPLACE "\r\n" "\n" actual "${actual}")
+string(REPLACE "\r\n" "\n" expected "${expected}")
+if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "Unexpected SQLite quickstart output:\n${actual}\nExpected:\n${expected}")
+endif()
