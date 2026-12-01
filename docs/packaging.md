@@ -9,13 +9,14 @@ version is `0.6.0`; use a stable `major.minor.patch` value and increase it befor
 publishing changed sources. The library currently ships as a static library.
 
 The **Packages** workflow validates packages on `main`, pull requests, and
-`release`. A successful push to `release` also publishes a GitHub source release
-and opens pull requests against the **official** `microsoft/vcpkg` and
-`conan-io/conan-center-index` repositories. Their maintainers review the requests;
-their infrastructure makes an accepted package available in the central catalog.
-An upstream GitHub release or a successful submission job does **not** mean the
-package is already available there. Until the initial requests are accepted,
-the central installation examples below will not resolve `orm-cxx`.
+`release`. A push or manual run on `release` publishes a GitHub source release
+after every package-manager matrix test passes. Catalog submissions are
+independent and manual: the **Submit packages** workflow takes one published tag
+and one catalog per run. Their maintainers review requests; their infrastructure
+makes an accepted package available in the central catalog. An upstream GitHub
+release or a successful submission does **not** mean the package is already
+available there. Until the requests are accepted, the central installation
+examples below will not resolve `orm-cxx`.
 
 No private registry or Conan remote is required. SOCI and enabled database client
 libraries and fmt are dependencies of the package and are installed by the manager.
@@ -125,11 +126,13 @@ dependency and Oracle `libmysqlclient`. ConanCenter supplies available binaries;
    The second command must print `wsekta`. Add the repository Actions secret
    **`PACKAGE_REGISTRY_TOKEN`**, containing a classic GitHub personal access token
    created by `wsekta`, with **`public_repo`** scope and a **30-day expiry**.
-   It must allow forking the public catalogs, pushing recipe branches to its forks,
-   and opening upstream PRs. Use the GitHub secret input panel to store its value.
-   The repository's ordinary `GITHUB_TOKEN` cannot perform these cross-repository
-   operations. The script creates the forks automatically. Do not put tokens in
-   files, recipes, workflow inputs, or commit messages.
+   It is used only by the manually dispatched catalog submission step. It must
+   allow forking the public catalogs, pushing recipe branches to its forks, and
+   opening upstream PRs. Use the GitHub secret input panel to store its value.
+   The source release uses the repository's ordinary `GITHUB_TOKEN`; that token
+   cannot perform cross-repository submissions. The script creates the forks
+   automatically. Do not put tokens in files, recipes, workflow inputs, or commit
+   messages.
 2. Before the first ConanCenter submission, `wsekta` must personally review and
    sign the [ConanCenter Index CLA](https://cla-assistant.io/conan-io/conan-center-index).
    The vcpkg submission may also request the
@@ -156,26 +159,33 @@ dependency and Oracle `libmysqlclient`. ConanCenter supplies available binaries;
    git push origin <reviewed-sha>:refs/heads/release
    ```
 
-5. The workflow runs the read-only
-   `python scripts/publish_packages.py preflight` before preparing release
-   sources and again before publishing them. With `GH_TOKEN` set to the registry
-   secret, it verifies the token owner is `wsekta` and the ConanCenter issue
-   exists. `PACKAGE_REGISTRY_OWNER` supplies the expected login; its default is
-   `wsekta`, and the workflow explicitly sets it. Missing or invalid credentials,
-   a different account, and an absent, malformed, or PR issue stop publication.
-   Preflight does not create forks, tags, releases, or submissions.
-   The workflow builds the archive once, checks it through both managers on Linux
-   and Windows, then creates tag `v<version>` and a GitHub release with the source
-   archive, `SHA256SUMS`, and provenance metadata `release.json`. Publishing the
-   release uses the repository's `GITHUB_TOKEN`; catalog submissions use the
-   registry token.
-6. Separate submission jobs open/update version-specific PRs in both catalogs.
-   Their commits use the authenticated login for the author and committer, with
-   `<account-id>+wsekta@users.noreply.github.com` derived from GitHub's account API.
-   Track their review and central CI until accepted. vcpkg version database
-   entries are generated with `x-add-version`; Conan `config.yml` and
-   `conandata.yml` retain existing versions. No binary is uploaded directly to
-   ConanCenter by this repository; ConanCenter builds its own binaries.
+5. The `Packages` workflow prepares the source archive and recipes once, uploads
+   the checked `package-distribution` artifact once, and passes those same bytes
+   through every existing Linux and Windows matrix test. Only a push or manual
+   dispatch on `release` can run the release job, which depends on `prepare` and
+   the entire test matrix. Before any remote write, it checks that `release.json`
+   names the current workflow repository and `GITHUB_SHA`. It then creates or
+   resumes tag `v<version>` and a draft release using the job's `GITHUB_TOKEN`
+   with `contents: write`. The published release contains four assets: the source
+   archive, `orm-cxx-<version>-recipes.zip`, `SHA256SUMS`, and provenance metadata
+   `release.json`. The recipe ZIP is built from the staged recipes, has
+   reproducible bytes, and its SHA256 is recorded in both metadata and checksums.
+   Existing draft assets are compared byte-for-byte before missing assets are
+   added; the complete draft is checked again before publication.
+6. To submit a catalog, dispatch **Submit packages** from `main`, enter the
+   published tag, and choose exactly one catalog. Its read-only fetch step uses
+   `GITHUB_TOKEN` to download the named assets from the release in this repository.
+   It checks the release tag and resolved commit, repository, source URL, archive
+   and recipe hashes, `SHA256SUMS`, and the reviewed recipe contents. It does not
+   use an Actions artifact from an earlier run. The separate submission step alone
+   receives `PACKAGE_REGISTRY_TOKEN` and requires the authenticated identity to be
+   `wsekta`. Conan submissions also require `CONANCENTER_ISSUE` to identify a real
+   orm-cxx issue in ConanCenter; vcpkg submissions do not read or validate that
+   variable. Each catalog can be retried independently for the same version.
+   Submissions reuse open version-specific PRs, never retarget an existing
+   version, and never force-push. vcpkg version database entries are generated
+   with `x-add-version`; Conan `config.yml` and `conandata.yml` retain existing
+   versions. No binary is uploaded directly to ConanCenter; it builds its own.
 
 Release jobs only run for the `release` branch. PR builds receive no publication
 credentials. Published tags, commits, and source assets are immutable: the script
@@ -183,8 +193,9 @@ requires the exact tested commit and bytes, and refuses a conflicting tag or has
 Pushes are never forced, open PRs are reused, and a closed unmerged submission
 requires maintainer action. Increase `VERSION.txt` when changing published sources.
 If a network failure interrupts an unpublished draft, rerunning completes missing
-assets after checking the assets already present. A missing token stops publishing
-with an actionable error instead of reporting false success.
+assets after checking the assets already present. A missing or invalid
+`PACKAGE_REGISTRY_TOKEN` stops only the selected catalog submission; it does not
+block source release validation or publication.
 
 ### Retry without changing the release
 
@@ -192,23 +203,31 @@ For a configuration or transient failure, correct the configuration and rerun
 failed jobs for the same release run and SHA. A manual workflow dispatch on
 `release` is also safe while the branch still points to that SHA.
 
-If only the submission script needs fixing after publication, commit the fix on
-`main`, then run only the affected catalog submission with the updated script and
-the **original** `package-distribution` artifact, including its original
-`release.json`, archive, checksums, and generated recipes. Download it from the
-successful release run and choose a new `--work` directory for each retry:
+If a submission fails, rerun **Submit packages** from `main` with the same tag
+and only the affected catalog. If the submission script needs fixing, commit the
+fix on `main` and dispatch again; the workflow downloads and verifies the
+original published release assets with the updated script. Each catalog and
+version has its own concurrency group, and an open PR is reused without changing
+its branch.
+
+For a local retry, authenticate GitHub CLI as `wsekta`, fetch the published
+release into an empty directory, then submit that same directory with a fresh
+work path:
 
 ```sh
-gh run download <release-run-id> --name package-distribution --dir build/retry-distribution
-python scripts/publish_packages.py vcpkg --distribution build/retry-distribution --work build/retry-vcpkg-0.6.0
-python scripts/publish_packages.py conan --distribution build/retry-distribution --work build/retry-conan-0.6.0 --conan-issue <issue-number>
+GITHUB_REPOSITORY=wsekta/orm-cxx RELEASE_TAG=v0.6.0 \
+  python scripts/publish_packages.py fetch --distribution build/retry-assets
+python scripts/publish_packages.py vcpkg --distribution build/retry-assets \
+  --work build/retry-vcpkg-0.6.0
+python scripts/publish_packages.py conan --distribution build/retry-assets \
+  --work build/retry-conan-0.6.0 --conan-issue <issue-number>
 ```
 
-Authenticate these local commands as `wsekta`, or provide `GH_TOKEN` for that
-account. `--expected-owner wsekta` can explicitly select the same owner check.
-Do not rerun `prepare_packages.py` from the newer `main`, move the published tag,
-or run the complete release workflow from a moved `release` branch with the same
-version. A conflict in the immutable sources must be resolved before proceeding.
+The fetch verifies the current published tag, commit, metadata, source archive,
+recipe bundle, and checksums. Do not run `prepare_packages.py` to reconstruct a
+published version, move its tag, or run the release workflow from a moved
+`release` branch with the same version. A conflict in immutable sources must be
+resolved before proceeding.
 
 ## Local package verification
 
@@ -261,8 +280,10 @@ database. Local live server checks use typed `ORM_CXX_<BACKEND>_TEST_*` fields; 
 for every selected adapter.
 Both managers check all 16 subsets on Linux and Windows. Windows vcpkg also
 checks SQLite and all four backends with the dynamic CRT triplet.
-Templates under `packaging/` become the prepared versioned recipes under
-`build/distribution`.
+Templates under `packaging/` become the prepared versioned recipes and
+`orm-cxx-<version>-recipes.zip` under `build/distribution`. Package checks read
+recipes from that ZIP, verify its hash and source URL/checksums, then change only
+the source URL to the loopback server; they preserve the recipe archive hashes.
 
 ## Native CMake installation
 
