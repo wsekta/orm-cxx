@@ -40,6 +40,8 @@ MySQL and MariaDB adapters. Every backend defaults to disabled:
   backend SQL generation and immutable finalized migration projects.
 - Full row-level CRUD operations through `orm::OrmContext`, including insert,
   select, predicate-based update, and predicate-based remove operations.
+- Manual and scoped RAII transactions, with documented session ownership and a
+  tested example of [using the ORM from multiple threads](docs/database.md#use-from-multiple-threads).
 - Typed member-pointer query fields and one-level to-one paths, with compile-time
   model, operator, value, nullable, and write-target checks; typed collection
   filters/includes/mutations and removal of runtime text paths in 0.2.
@@ -131,7 +133,6 @@ These items are valuable, but they should not block the core ORM experience.
 
 - Explore deeper to-one query paths beyond the current one-level contract.
   DTO alias validation and backend capability negotiation remain runtime concerns.
-- Define and document thread-safety guarantees.
 - Add structured logging hooks.
 - Explore coroutine-based APIs for asynchronous or pipelined database work.
 

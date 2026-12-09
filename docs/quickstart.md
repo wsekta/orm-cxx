@@ -2,7 +2,8 @@
 
 Build a small application, insert a user, read it, change its name and delete
 it. SQLite runs in process; this example needs no database server or credentials.
-It uses an in-memory database, so every run starts empty and changes no files.
+The CRUD executable uses an in-memory database, so every run starts empty and
+changes no files.
 
 ## Requirements
 
@@ -166,6 +167,13 @@ add_test(NAME quickstart COMMAND quickstart)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/expected.txt" quickstart_expected_output)
 string(REPLACE "\r" "" quickstart_expected_output "${quickstart_expected_output}")
 set_tests_properties(quickstart PROPERTIES PASS_REGULAR_EXPRESSION "${quickstart_expected_output}")
+
+find_package(Threads REQUIRED)
+add_executable(threading-example threading.cpp)
+set_target_properties(threading-example PROPERTIES CXX_SCAN_FOR_MODULES ON)
+target_link_libraries(threading-example PRIVATE orm-cxx::orm-cxx Threads::Threads)
+add_test(NAME threading-example COMMAND threading-example)
+set_tests_properties(threading-example PROPERTIES TIMEOUT 30)
 ```
 
 This is a standalone consumer project. The runtime output directory keeps the
@@ -174,6 +182,9 @@ library's development targets and links `orm-cxx::orm-cxx`, which provides the C
 When adapting it for your own application, replace `../..` in `add_subdirectory`
 with the path to the orm-cxx checkout. Installed consumers use
 `find_package(orm-cxx CONFIG REQUIRED)` instead; see [CMake consumers](modules.md#cmake-consumers-and-installation).
+
+The second executable demonstrates separate SQLite connections and scoped
+transactions across workers. See [Use from multiple threads](database.md#use-from-multiple-threads).
 
 ## If the build fails
 
