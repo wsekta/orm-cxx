@@ -12,6 +12,7 @@
 10. [Update objects](#update-objects)
 11. [Remove objects](#remove-objects)
 12. [Transactions](#transactions)
+13. [Use from multiple threads](#use-from-multiple-threads)
 
 ## Connect
 
@@ -409,9 +410,18 @@ std::size_t removedRows = context.remove<ObjectModel>(col<&ObjectModel::id>() ==
 
 ## Transactions
 
+All contexts on one `Database` use its current transaction. While the
+transaction is healthy, you can query, insert, update, remove, and use
+`link` and `unlink` through those contexts. On PostgreSQL, `insertMany` uses
+an internal savepoint in a caller transaction. Model and relation table DDL
+requires `getBackendCapabilities().schema.transactionalDdl`. SQLite and
+PostgreSQL support it, while MySQL and MariaDB reject it with
+`DatabaseErrorCode::UnsupportedFeature`. Run migrations on an idle session.
+Migration operations that access the session reject an active application
+transaction with `orm::migrations::ErrorCode::ActiveTransaction`.
+
 Start a transaction with `beginTransaction`, then call `commitTransaction` or
-`rollbackTransaction` on the database. All contexts obtained from that database
-participate in the same transaction:
+`rollbackTransaction` on the database.
 
 ```cpp
 struct AuditEntry
@@ -497,10 +507,7 @@ so it can still be rolled back. If the driver rejects `COMMIT` itself, the error
 code is `DatabaseErrorCode::CommitUncertain`: the commit outcome is unknown, the
 local session is closed, and the guard is retired without retrying the commit.
 A `NotConnected` error while committing or rolling back retires the guard and
-closes local session state; the ORM does not reconnect or retry. Schema
-operations inside a scoped transaction require the backend's transactional DDL
-capability: SQLite and PostgreSQL allow them, while MySQL and MariaDB reject them
-with `UnsupportedFeature`.
+closes local session state; the ORM does not reconnect or retry.
 
 ### Batched inserts and transactions
 
@@ -526,3 +533,45 @@ level. In PostgreSQL's default `READ COMMITTED`, consecutive queries can still
 observe commits from other connections. Configure the required isolation through
 the database's connection defaults before connecting; this API has no isolation
 setter. See [transactions and consistency](relations.md#transactions-and-consistency).
+
+## Use from multiple threads
+
+Use a separate `Database` per worker for concurrent database work. Open, use,
+and close the connection on that worker with a thread-capable build of the
+backend client. Workers can share an immutable connection configuration and the
+same `Schema` type. Each worker can reuse a local `OrmContext` or obtain one
+per request. Keep the `Database` alive until its contexts and scoped transaction
+guards have been destroyed.
+
+Each `Database` owns a single session. Copying an `OrmContext` or obtaining a
+context for a different schema on that `Database` still uses the same session
+and transaction. The ORM provides no synchronization for concurrent access to
+one `Database`, including calls through its contexts, status checks, and
+connection lifecycle operations. If your backend client permits access to one
+connection from different threads, the application must enforce exclusive
+access. Hold that exclusivity from transaction start through completion and
+guard destruction. A lock per statement lets other requests enter the same
+transaction. [SOCI multithreading](https://github.com/SOCI/soci/blob/3b09d4e8b544a35774d4779eeb805a8e589f3c05/docs/multithreading.md)
+
+Keep the scoped transaction guard local to the worker or request that owns the
+connection for that unit of work. Finish it through `commit()` or `rollback()`
+on the guard, or let scope exit roll it back. A second transaction can run at
+the same time on a separate `Database`. Isolation and locking between sessions
+follow the backend's rules. See [Transactions](#transactions).
+
+### Tested SQLite example
+
+The [threading example](../examples/quickstart/threading.cpp) starts a writer
+and a reader with separate connections to the same temporary SQLite file. The
+reader completes its own transaction before the writer commits and sees no
+uncommitted event. A fresh connection then sees the committed event. To share
+data with SQLite, use the same file path for both connections. `SqliteMemory{}`
+creates a private database per connection, and file-backed SQLite permits one
+writer at a time. [SQLite in-memory databases](https://www.sqlite.org/inmemorydb.html) · [SQLite isolation](https://www.sqlite.org/isolation.html)
+
+Build the [SQLite quickstart](quickstart.md#build-and-run), then run its
+threading test:
+
+```sh
+ctest --test-dir build/quickstart --output-on-failure -R '^threading-example$'
+```
