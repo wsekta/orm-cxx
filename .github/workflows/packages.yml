@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# Never cancel a release halfway through publishing or creating submissions.
+# Never cancel a release halfway through publishing.
 concurrency:
   group: packages-${{ github.ref }}
   cancel-in-progress: false
@@ -30,19 +30,7 @@ jobs:
         run: |
           python -m pip install -r tools/requirements-packaging.txt
           python -m unittest discover -s tests/packaging -v
-      - name: Check release submission configuration
-        if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ secrets.PACKAGE_REGISTRY_TOKEN }}
-          CONANCENTER_ISSUE: ${{ vars.CONANCENTER_ISSUE }}
-          PACKAGE_REGISTRY_OWNER: wsekta
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo '::error::Set PACKAGE_REGISTRY_TOKEN before releasing; see docs/packaging.md.'
-            exit 1
-          fi
-          python scripts/publish_packages.py preflight
-      - name: Prepare source archive and central catalog recipes
+      - name: Prepare source archive and catalog recipes
         id: prepare
         run: python scripts/prepare_packages.py
       - uses: actions/upload-artifact@v4
@@ -159,7 +147,12 @@ jobs:
           ORM_CXX_MARIADB_TEST_PASSWORD=orm_cxx
           EOF
       - name: Build package and run installed consumer
-        run: python scripts/check_packages.py --manager ${{ matrix.manager }} --backends ${{ matrix.backends }} ${{ matrix.triplet != 'default' && format('--triplet {0}', matrix.triplet) || '' }}
+        run: >-
+          python scripts/check_packages.py --manager ${{ matrix.manager }} --backends ${{ matrix.backends }}
+          ${{ matrix.triplet != 'default' && format('--triplet {0}', matrix.triplet) || '' }}
+          ${{ matrix.backends == 'sqlite' && matrix.triplet == 'default' &&
+          ((runner.os == 'Windows' && matrix.manager == 'vcpkg') ||
+          (runner.os == 'Linux' && matrix.manager == 'conan')) && '--test-quickstart' || '' }}
       - name: Preserve failure logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -171,7 +164,7 @@ jobs:
             externals/vcpkg/buildtrees/**/*.log
 
   release:
-    if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [prepare, test]
     runs-on: ubuntu-24.04
     permissions:
@@ -185,17 +178,6 @@ jobs:
           python-version: '3.12'
       - name: Install package tools
         run: python -m pip install -r tools/requirements-packaging.txt cmake==3.31.6
-      - name: Check central catalog credentials
-        env:
-          GH_TOKEN: ${{ secrets.PACKAGE_REGISTRY_TOKEN }}
-          CONANCENTER_ISSUE: ${{ vars.CONANCENTER_ISSUE }}
-          PACKAGE_REGISTRY_OWNER: wsekta
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo '::error::Set PACKAGE_REGISTRY_TOKEN before releasing; see docs/packaging.md.'
-            exit 1
-          fi
-          python scripts/publish_packages.py preflight
       - uses: actions/download-artifact@v4
         with:
           name: package-distribution
@@ -203,31 +185,15 @@ jobs:
       - name: Publish verified immutable sources
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
         run: python scripts/publish_packages.py release --distribution build/distribution
 
-  submit:
-    needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        manager: [vcpkg, conan]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r tools/requirements-packaging.txt cmake==3.31.6
-      - uses: actions/download-artifact@v4
-        with:
-          name: package-distribution
-          path: build/distribution
-      - name: Submit to the official catalog
-        env:
-          GH_TOKEN: ${{ secrets.PACKAGE_REGISTRY_TOKEN }}
-          CONANCENTER_ISSUE: ${{ vars.CONANCENTER_ISSUE }}
-          PACKAGE_REGISTRY_OWNER: wsekta
-        run: python scripts/publish_packages.py ${{ matrix.manager }} --distribution build/distribution
+  test-published-install:
+    needs: [prepare, release]
+    uses: ./.github/workflows/test-release-install.yml
+    with:
+      tag: v${{ needs.prepare.outputs.version }}
+      expected-commit: ${{ github.sha }}
+    permissions:
+      contents: read

@@ -1,0 +1,58 @@
+name: Submit packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag, for example v0.6.0
+        required: true
+        type: string
+      catalog:
+        description: Catalog to submit independently
+        required: true
+        type: choice
+        options:
+          - vcpkg
+          - conan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-submit-${{ github.ref }}-${{ inputs.catalog }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install package tools
+        run: python -m pip install -r tools/requirements-packaging.txt
+      - name: Fetch and verify published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: python scripts/publish_packages.py fetch --distribution build/release-assets
+      - name: Submit selected catalog
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGE_REGISTRY_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_CATALOG: ${{ inputs.catalog }}
+          CONANCENTER_ISSUE: ${{ inputs.catalog == 'conan' && vars.CONANCENTER_ISSUE || '' }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Set PACKAGE_REGISTRY_TOKEN in repository Actions secrets"
+            exit 1
+          fi
+          python scripts/publish_packages.py "$RELEASE_CATALOG" --distribution build/release-assets

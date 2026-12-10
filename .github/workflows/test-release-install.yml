@@ -1,0 +1,80 @@
+name: Test release installation
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      expected-commit:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag, for example v0.6.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            manager: conan
+          - os: windows-2025-vs2026
+            manager: vcpkg
+    name: SQLite / ${{ matrix.manager }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install package tools
+        run: python -m pip install -r tools/requirements-packaging.txt cmake==3.31.6
+      - name: Fetch and verify published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_RELEASE_COMMIT: ${{ inputs.expected-commit }}
+        run: python scripts/publish_packages.py fetch --distribution build/release-assets
+      - name: Select MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Bootstrap the vcpkg revision pinned by the release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = Get-Content build/release-assets/release.json -Raw | ConvertFrom-Json
+          git fetch --depth=1 origin $release.commit
+          $revision = git rev-parse FETCH_HEAD:externals/vcpkg
+          $url = git config --blob FETCH_HEAD:.gitmodules --get submodule.externals/vcpkg.url
+          git init externals/vcpkg
+          git -C externals/vcpkg remote add origin $url
+          git -C externals/vcpkg fetch origin $revision
+          git -C externals/vcpkg checkout --detach FETCH_HEAD
+          ./externals/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+      - name: Select Clang 18
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 clang-tools-18 g++-14
+          echo CC=clang-18 >> "$GITHUB_ENV"
+          echo CXX=clang++-18 >> "$GITHUB_ENV"
+      - name: Build and run the installed SQLite application
+        shell: bash
+        env:
+          EXPECTED_RELEASE_COMMIT: ${{ inputs.expected-commit }}
+          MANAGER: ${{ matrix.manager }}
+        run: python scripts/check_release_install.py --tag "$RELEASE_TAG" --manager "$MANAGER" --distribution build/release-assets

@@ -9,32 +9,39 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 
-from prepare_packages import ROOT, write_json
+from prepare_packages import ROOT, extract_recipe_bundle, write_json
 from backend_profiles import BACKENDS, PROFILES, selected_backends
-
-
-def run(*command, cwd=None):
-    print("+", " ".join(map(str, command)), flush=True)
-    subprocess.run(list(map(str, command)), cwd=cwd, check=True)
+from check_release_install import installed_quickstart, run
 
 
 def stage_test_recipes(distribution, work, metadata, source_url):
-    """Use the prepared recipes, replacing only their public source URL."""
-    shutil.copytree(distribution / "vcpkg", work / "vcpkg", dirs_exist_ok=True)
+    """Test the verified bundled recipes, changing only the source URL."""
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as temporary:
+        recipes = Path(temporary) / "recipes"
+        extract_recipe_bundle(distribution, metadata, recipes)
+        for manager in ("vcpkg", "conan"):
+            destination = work / manager
+            if destination.exists():
+                shutil.rmtree(destination)
+            shutil.copytree(recipes / manager, destination)
+
     portfile = work / "vcpkg/orm-cxx/portfile.cmake"
     portfile_text = portfile.read_text(encoding="utf-8")
-    if metadata["url"] not in portfile_text:
-        raise ValueError("The staged vcpkg port does not reference the release archive")
-    portfile.write_text(portfile_text.replace(metadata["url"], source_url), encoding="utf-8", newline="\n")
+    if metadata["url"] not in portfile_text or metadata["sha512"] not in portfile_text:
+        raise ValueError("The bundled vcpkg port does not match the release source")
+    portfile.write_text(portfile_text.replace(metadata["url"], source_url),
+                        encoding="utf-8", newline="\n")
 
-    shutil.copytree(distribution / "conan", work / "conan", dirs_exist_ok=True)
     conandata = work / "conan/recipes/orm-cxx/all/conandata.yml"
     data = json.loads(conandata.read_text(encoding="utf-8"))
     source = data.get("sources", {}).get(metadata["version"])
-    if not isinstance(source, dict) or source.get("url") != metadata["url"]:
-        raise ValueError("The staged Conan recipe does not reference the release archive")
+    if (not isinstance(source, dict) or source.get("url") != metadata["url"]
+            or source.get("sha256") != metadata["sha256"]):
+        raise ValueError("The bundled Conan recipe does not match the release source")
     source["url"] = source_url
     write_json(conandata, data)
 
@@ -63,6 +70,10 @@ def check_conan(args, metadata, work):
         "-o", f"orm-cxx/*:with_mariadb={'mariadb' in selected}",
         "-c", "tools.cmake.cmaketoolchain:generator=Ninja",
         "-c", "tools.build:jobs=2", *profile_options)
+    if args.test_quickstart:
+        with tempfile.TemporaryDirectory() as temporary:
+            installed_quickstart("conan", work, metadata["version"], Path(temporary), None,
+                                 conan_profile_options=profile_options)
 
 
 def check_vcpkg(args, metadata, work):
@@ -117,7 +128,12 @@ def main():
     parser.add_argument("--conan-setting", action="append", default=[], help="Additional Conan host setting")
     parser.add_argument("--conan-conf", action="append", default=[], help="Additional Conan configuration")
     parser.add_argument("--work", type=Path)
+    parser.add_argument("--test-quickstart", action="store_true", help="Run the release SQLite consumer too")
     args = parser.parse_args()
+    if args.test_quickstart and (args.backends != "sqlite" or
+                                 (args.manager == "vcpkg" and
+                                  (os.name != "nt" or args.triplet not in (None, "x64-windows-static")))):
+        parser.error("--test-quickstart requires SQLite with Conan or Windows vcpkg x64-windows-static")
     distribution = args.distribution.resolve()
     metadata = json.loads((distribution / "release.json").read_text(encoding="utf-8"))
     work = (args.work or ROOT / "build" / f"package-{args.manager}-{args.backends}").resolve()
@@ -133,6 +149,11 @@ def main():
             check_conan(args, metadata, work)
         else:
             check_vcpkg(args, metadata, work)
+            if args.test_quickstart:
+                with tempfile.TemporaryDirectory() as temporary:
+                    installed_quickstart("vcpkg", work, metadata["version"], Path(temporary),
+                                         args.vcpkg_root.resolve(),
+                                         installed_dir=work / "consumer-build/vcpkg_installed")
     finally:
         server.shutdown()
         server.server_close()
