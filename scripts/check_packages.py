@@ -61,6 +61,7 @@ def check_conan(args, metadata, work):
         "-o", f"orm-cxx/*:with_postgresql={postgres}",
         "-o", f"orm-cxx/*:with_mysql={'mysql' in selected}",
         "-o", f"orm-cxx/*:with_mariadb={'mariadb' in selected}",
+        "-o", f"orm-cxx/*:with_sqlserver={'sqlserver' in selected}",
         "-c", "tools.cmake.cmaketoolchain:generator=Ninja",
         "-c", "tools.build:jobs=2", *profile_options)
 

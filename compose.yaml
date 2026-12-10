@@ -76,3 +76,23 @@ services:
       - "${ORM_CXX_MARIADB_PORT:-3307}:3306"
     tmpfs:
       - /var/lib/mysql
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU23-ubuntu-22.04@sha256:0ec7739e1c5ec2f57861facbe1f2b74f1d3e147c7c97edf91eeea920c5944d9c
+    profiles: [sqlserver, all-backends]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${ORM_CXX_SQLSERVER_PASSWORD:-OrmCxxSqlServer!1}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          SQLCMDPASSWORD="$${MSSQL_SA_PASSWORD}" /opt/mssql-tools18/bin/sqlcmd
+          -S tcp:127.0.0.1,1433 -U sa -C -b -l 3
+          -Q "IF DB_ID(N'orm_cxx_probe') IS NULL CREATE DATABASE [orm_cxx_probe] COLLATE Latin1_General_100_CI_AS_SC;"
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    ports:
+      - "127.0.0.1:${ORM_CXX_SQLSERVER_PORT:-1433}:1433"

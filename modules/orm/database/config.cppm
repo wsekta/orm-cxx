@@ -102,6 +102,16 @@ struct MariadbConfig
     std::optional<std::chrono::seconds> connectTimeout{};
     MysqlTls tls{};
 };
+
+struct SqlServerConfig
+{
+    std::string host;
+    std::uint16_t port = 1433;
+    std::string database;
+    std::string user;
+    std::string password;
+    bool trustServerCertificate = false;
+};
 }
 
 export namespace orm::db
@@ -128,6 +138,11 @@ template <>
 struct ConnectionTraits<MariadbConfig>
 {
     static constexpr auto backendType = BackendType::Mariadb;
+};
+template <>
+struct ConnectionTraits<SqlServerConfig>
+{
+    static constexpr auto backendType = BackendType::SqlServer;
 };
 
 template <class Config>

@@ -10,6 +10,7 @@
 #include "orm-cxx-tests/TestConfig.hpp"
 #include "tests/database/MysqlTestDatabase.hpp"
 #include "tests/database/postgresql/PostgresqlTestSchema.hpp"
+#include "tests/database/sqlserver/SqlServerTestDatabase.hpp"
 #include "tests/ModelsDefinitions.hpp"
 #include "tests/support/ConnectionConfig.hpp"
 #include "tests/utils/GenerateModels.hpp"
@@ -37,23 +38,32 @@ extern const auto postgresqlBackendTestConfig = BackendTestConfig{
     .supported = true,
 };
 
-[[maybe_unused]] extern const auto backendTestConfigs = ::testing::ValuesIn(
+inline auto makeBackendTestConfigs() -> std::vector<BackendTestConfig>
+{
+    std::vector<BackendTestConfig> configs;
+    if constexpr (orm::config::sqliteBackendEnabled)
+        configs.push_back(sqliteBackendTestConfig);
+    if constexpr (orm::test::config::postgresqlIntegrationEnabled)
+    {
+        configs.push_back(postgresqlBackendTestConfig);
+    }
+    if constexpr (orm::test::config::mysqlIntegrationEnabled)
+        configs.push_back({orm::db::BackendType::Mysql, "Mysql", true});
+    if constexpr (orm::test::config::mariadbIntegrationEnabled)
+        configs.push_back({orm::db::BackendType::Mariadb, "Mariadb", true});
+    return configs;
+}
+
+[[maybe_unused]] extern const auto backendTestConfigs = ::testing::ValuesIn(makeBackendTestConfigs());
+[[maybe_unused]] extern const auto conformanceBackendTestConfigs = backendTestConfigs;
+[[maybe_unused]] extern const auto allBackendTestConfigs = ::testing::ValuesIn(
     []
     {
-        std::vector<BackendTestConfig> configs;
-        if constexpr (orm::config::sqliteBackendEnabled)
-            configs.push_back(sqliteBackendTestConfig);
-        if constexpr (orm::test::config::postgresqlIntegrationEnabled)
-        {
-            configs.push_back(postgresqlBackendTestConfig);
-        }
-        if constexpr (orm::test::config::mysqlIntegrationEnabled)
-            configs.push_back({orm::db::BackendType::Mysql, "Mysql", true});
-        if constexpr (orm::test::config::mariadbIntegrationEnabled)
-            configs.push_back({orm::db::BackendType::Mariadb, "Mariadb", true});
+        auto configs = makeBackendTestConfigs();
+        if constexpr (orm::test::config::sqlserverIntegrationEnabled)
+            configs.push_back({orm::db::BackendType::SqlServer, "SqlServer", true});
         return configs;
     }());
-[[maybe_unused]] extern const auto conformanceBackendTestConfigs = backendTestConfigs;
 
 auto backendTestName(const ::testing::TestParamInfo<BackendTestConfig>& info) -> std::string
 {
@@ -65,11 +75,12 @@ template <typename SchemaType = models::Schema>
 class DatabaseTest : public ::testing::TestWithParam<BackendTestConfig>
 {
 private:
-    using TestConnectionConfig =
-        std::variant<orm::SqliteConfig, orm::PostgresConfig, orm::MysqlConfig, orm::MariadbConfig>;
+    using TestConnectionConfig = std::variant<orm::SqliteConfig, orm::PostgresConfig, orm::MysqlConfig,
+                                              orm::MariadbConfig, orm::SqlServerConfig>;
     std::vector<std::function<void()>> tearDownFunctions;
     std::unique_ptr<postgresql_test::PostgresqlTestSchema> postgresqlSchema;
     std::unique_ptr<mysql_test::MysqlTestDatabase> mysqlDatabase;
+    std::unique_ptr<orm::test::fixtures::SqlServerTestDatabase> sqlServerDatabase;
     TestConnectionConfig activeConfig = initializeTestConfiguration();
 
     auto initializeTestConfiguration() -> TestConnectionConfig
@@ -88,6 +99,10 @@ private:
         case orm::db::BackendType::Mariadb:
             mysqlDatabase = std::make_unique<mysql_test::MysqlTestDatabase>(orm::test::mariadbConfigFromEnvironment());
             return mysqlDatabase->mariadbConfig();
+        case orm::db::BackendType::SqlServer:
+            sqlServerDatabase = std::make_unique<orm::test::fixtures::SqlServerTestDatabase>(
+                orm::test::sqlServerConfigFromEnvironment());
+            return sqlServerDatabase->connectionConfig();
         default:
             throw std::logic_error{"Unsupported test backend"};
         }
@@ -106,6 +121,8 @@ public:
             return orm::Database{std::get<orm::MysqlConfig>(activeConfig)};
         case orm::db::BackendType::Mariadb:
             return orm::Database{std::get<orm::MariadbConfig>(activeConfig)};
+        case orm::db::BackendType::SqlServer:
+            return orm::Database{std::get<orm::SqlServerConfig>(activeConfig)};
         default:
             throw std::logic_error{"Unsupported test backend"};
         }
@@ -172,6 +189,18 @@ public:
                 ADD_FAILURE() << "Test database cleanup failed: " << error.what();
             }
             mysqlDatabase.reset();
+        }
+        if (sqlServerDatabase != nullptr)
+        {
+            try
+            {
+                sqlServerDatabase->drop();
+            }
+            catch (const std::exception& error)
+            {
+                ADD_FAILURE() << "SQL Server test database cleanup failed: " << error.what();
+            }
+            sqlServerDatabase.reset();
         }
         if constexpr (orm::test::config::postgresqlIntegrationEnabled)
         {

@@ -53,6 +53,18 @@ struct StaticSqlPolicy
         }
         return std::string{value};
     }
+    [[nodiscard]] constexpr auto renderAggregate(std::string_view function, std::string_view operand,
+                                                 std::optional<model::ColumnType>, bool projection) const -> std::string
+    {
+        auto expression = sqlConcat(function, "(", operand, ")");
+        if (projection)
+            return renderAggregateResult(expression, function == "SUM" || function == "AVG");
+        return expression;
+    }
+    [[nodiscard]] constexpr auto selectPrefix(const SqlQueryView&) const -> std::string
+    {
+        return {};
+    }
     [[nodiscard]] constexpr auto pagination(const SqlQueryView& query) const -> std::string
     {
         std::string result;
@@ -98,18 +110,27 @@ struct RuntimeSqlPolicy
     {
         return dialect.bindMarker(name);
     }
-    [[nodiscard]] auto renderAggregateResult(std::string_view value, bool exact) const -> std::string
+    [[nodiscard]] auto renderAggregate(std::string_view function, std::string_view operand,
+                                       std::optional<model::ColumnType> operandType,
+                                       bool projection) const -> std::string
     {
-        return dialect.renderAggregateResult(value, exact);
+        return dialect.renderAggregate(function, operand, operandType, projection);
     }
-    [[nodiscard]] auto pagination(const SqlQueryView& query) const -> std::string
+    [[nodiscard]] static auto paginationSpec(const SqlQueryView& query) -> PaginationSpec
     {
         if (query.boundPagination)
             throw std::logic_error{"A runtime dialect requires literal pagination"};
-        return dialect.renderPagination(
-            PaginationSpec{.limit = query.hasLimit ? std::optional{query.literalLimit} : std::nullopt,
-                           .offset = query.hasOffset ? std::optional{query.literalOffset} : std::nullopt,
-                           .hasOrderBy = !query.orders.empty()});
+        return {.limit = query.hasLimit ? std::optional{query.literalLimit} : std::nullopt,
+                .offset = query.hasOffset ? std::optional{query.literalOffset} : std::nullopt,
+                .hasOrderBy = !query.orders.empty()};
+    }
+    [[nodiscard]] auto selectPrefix(const SqlQueryView& query) const -> std::string
+    {
+        return dialect.renderSelectPrefix(paginationSpec(query));
+    }
+    [[nodiscard]] auto pagination(const SqlQueryView& query) const -> std::string
+    {
+        return dialect.renderPagination(paginationSpec(query));
     }
 };
 
@@ -359,14 +380,11 @@ template <typename Policy>
 {
     if (!source.isAggregate)
         return emitSqlColumn(source, scope, policy);
-    auto result = sqlConcat(sqlAggregateName(source.function), "(");
-    result +=
-        source.function == query::detail::AggregateFunction::CountAll ? "*" : emitSqlColumn(source, scope, policy);
-    result += ')';
-    return projection ?
-               policy.renderAggregateResult(result, source.function == query::detail::AggregateFunction::Sum ||
-                                                        source.function == query::detail::AggregateFunction::Avg) :
-               result;
+    const auto name = sqlAggregateName(source.function);
+    if (source.function == query::detail::AggregateFunction::CountAll)
+        return policy.renderAggregate(name, "*", std::nullopt, projection);
+    const auto type = resolveSqlColumn(source, scope.model).logicalType;
+    return policy.renderAggregate(name, emitSqlColumn(source, scope, policy), type, projection);
 }
 [[nodiscard]] constexpr auto hasSqlAlias(const std::vector<std::string>& names, std::string_view name) -> bool
 {
@@ -608,6 +626,7 @@ template <typename Policy>
     if (query.operation == SqlOperation::Select)
     {
         result = query.isDistinct ? "SELECT DISTINCT " : "SELECT ";
+        result += policy.selectPrefix(query);
         if (query.projections.empty())
             result += emitSqlFullFields(scope, policy);
         else

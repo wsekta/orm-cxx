@@ -129,8 +129,8 @@ consumer execution also exercises inherited operations and partial overrides.
 
 Built-in provider and dialect declarations are exported only when their backend
 is enabled in the library build. `orm::config::sqliteBackendEnabled`, `orm::config::mysqlBackendEnabled`,
-`orm::config::mariadbBackendEnabled` and
-`orm::config::postgresqlBackendEnabled` report that build configuration.
+`orm::config::mariadbBackendEnabled`, `orm::config::postgresqlBackendEnabled`,
+and `orm::config::sqlserverBackendEnabled` report that build configuration.
 
 ## Required backend responsibilities
 

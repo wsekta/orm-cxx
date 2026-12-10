@@ -134,6 +134,19 @@ private:
 class MigrationTest : public DatabaseTest<models::Schema>
 {
 public:
+    auto migrationConnectionConfig() const -> orm::migrations::detail::ConnectionConfiguration
+    {
+        using ConnectionConfiguration = orm::migrations::detail::ConnectionConfiguration;
+        return std::visit(
+            [](const auto& config) -> ConnectionConfiguration
+            {
+                if constexpr (std::is_constructible_v<ConnectionConfiguration, decltype(config)>)
+                    return config;
+                else
+                    throw std::logic_error{"Migration test requires a migration-capable backend"};
+            },
+            testConnectionConfig());
+    }
     auto nontransactional() const -> bool
     {
         return connection.getBackendCapabilities().migrations.atomicity ==
@@ -668,7 +681,7 @@ public:
         MigrationTest::SetUp();
         if (HasFatalFailure())
             return;
-        reconnectConfig_ = testConnectionConfig();
+        reconnectConfig_ = migrationConnectionConfig();
         if (GetParam().type == orm::db::BackendType::Sqlite)
         {
             // Reconnection must inspect the same durable SQLite database.
@@ -879,7 +892,7 @@ TEST_P(MigrationTest, CommandLineReportsAndResolvesAnIncompleteMigration)
         std::ostringstream output, errors;
         const auto result = orm::migrations::detail::runCatalogCommandWithConnection(
             std::span{args.begin(), args.size()}, catalog,
-            migration_connection_test::environment(testConnectionConfig()), output, errors);
+            migration_connection_test::environment(migrationConnectionConfig()), output, errors);
         return std::tuple{result, output.str(), errors.str()};
     };
     const auto status = call({"status"});

@@ -32,6 +32,12 @@ and terminal development headers from `libtirpc-dev` and `libncurses-dev`
 when MySQL or MariaDB is selected.
 SQLite works in process; PostgreSQL, MySQL and MariaDB need a database server
 to connect to (the package supplies the client library, not a running server).
+The SQL Server package links SOCI ODBC and the platform driver manager.
+Install Microsoft ODBC Driver 18 for SQL Server on every runtime host.
+On Linux, point `ODBCSYSINI` at the directory containing the driver registration
+if the packaged unixODBC uses a different configuration directory.
+Building the SQL Server vcpkg profile on Debian or Ubuntu requires
+`autoconf`, `autoconf-archive`, `automake`, `libltdl-dev` and `libtool`.
 
 ## Consume from vcpkg after acceptance
 
@@ -44,9 +50,9 @@ Add an `orm-cxx` dependency to the application's `vcpkg.json`:
 ```
 
 This selects core-only. Backend features are independent and default to disabled:
-`sqlite`, `postgresql`, `mysql` and `mariadb`. For example,
+`sqlite`, `postgresql`, `mysql`, `mariadb` and `sqlserver`. For example,
 `{"name": "orm-cxx", "features": ["mysql", "mariadb"]}` enables those two
-providers with one shared SOCI MySQL driver and Oracle client. Select all four
+providers with one shared SOCI MySQL driver and Oracle client. Select all five
 features to enable every adapter. Pin a `builtin-baseline` containing the
 accepted port for reproducible builds.
 
@@ -79,7 +85,8 @@ The imported target propagates C++20, module source file sets, import metadata,
 and transitive linkage. Applications write `import orm;`; the module exposes the
 enabled backends as `orm::config::sqliteBackendEnabled` and
 `orm::config::postgresqlBackendEnabled`, `orm::config::mysqlBackendEnabled`
-and `orm::config::mariadbBackendEnabled`. No compiler macro definitions are exported.
+`orm::config::mariadbBackendEnabled` and `orm::config::sqlserverBackendEnabled`.
+No compiler macro definitions are exported.
 `find_package(orm-cxx-reflection CONFIG REQUIRED)` exposes the compiled
 `orm-cxx::reflection` target for `import orm.reflection;` without SOCI dependencies.
 
@@ -107,8 +114,8 @@ Use the same `find_package(orm-cxx)` and target as above. Conan preserves the
 library's native CMake configs; CMakeDeps supplies the dependency configs and
 skips generating an orm-cxx replacement. The native config also exposes
 `orm-cxx::reflection`.
-Conan options are `with_sqlite3`, `with_postgresql`, `with_mysql` and
-`with_mariadb`; all default to `False`. Pass `-o orm-cxx/*:with_mysql=True`, for
+Conan options are `with_sqlite3`, `with_postgresql`, `with_mysql`,
+`with_mariadb` and `with_sqlserver`. All default to `False`. Pass `-o orm-cxx/*:with_mysql=True`, for
 example, to `conan install`. MySQL and MariaDB share one SOCI `with_mysql`
 dependency and Oracle `libmysqlclient`. ConanCenter supplies available binaries;
 `--build=missing` builds configurations without a matching binary.
@@ -230,8 +237,8 @@ On Windows, run in a Visual Studio developer shell and bootstrap with
 supported and produces a static `orm-cxx` library with the triplet's dynamic CRT;
 use `x64-windows-static` when validating a fully static CRT configuration.
 `--backends` accepts `core`, `all`, and any canonical plus-separated subset
-of `sqlite`, `postgresql`, `mysql` and `mariadb`, such as `mysql+mariadb`.
-The default is `core`; CI checks all 16 independent subsets. Use a separate `--work` directory for each
+of `sqlite`, `postgresql`, `mysql`, `mariadb` and `sqlserver`, such as `mysql+mariadb`.
+The default is `core`. CI checks all 32 independent subsets. Use a separate `--work` directory for each
 concurrent invocation. The Conan check defaults `CONAN_HOME` to
 `build/conan-home` and detects a profile there. To use an existing profile, pass
 `--conan-profile=PROFILE`. `--conan-setting` and `--conan-conf` are repeatable
@@ -252,15 +259,15 @@ warnings-as-errors privately; those flags are not exported to applications.
 MSVC consumers inherit only the suppression of SOCI DLL/STL diagnostics C4251
 and C4275, which MSVC otherwise re-emits at module import sites despite external
 header warning suppression.
-Consumers verify the four generated configuration flags, exact registry
+Consumers verify the generated configuration flags, exact registry
 membership and compile failures for disabled provider types. Linux package CI
 starts real PostgreSQL, MySQL and MariaDB services and requires CRUD, projection
 and migration smoke tests for every selected provider. SQLite uses an in-memory
 database. Local live server checks use typed `ORM_CXX_<BACKEND>_TEST_*` fields; set
 `ORM_CXX_REQUIRE_PACKAGE_DATABASE_TESTS=1` to require a successful live smoke
 for every selected adapter.
-Both managers check all 16 subsets on Linux and Windows. Windows vcpkg also
-checks SQLite and all four backends with the dynamic CRT triplet.
+Both managers check all 32 subsets on Linux and Windows. Windows vcpkg also
+checks SQLite and the combined backends with the dynamic CRT triplet.
 Templates under `packaging/` become the prepared versioned recipes under
 `build/distribution`.
 
@@ -270,7 +277,7 @@ Package recipes set `ORM_CXX_USE_SYSTEM_SOCI=ON`, disable developer tests and
 examples, then use `cmake --install`. An existing SOCI CMake package is required
 in this mode. Installed configs provide `orm-cxx::orm-cxx` and
 `orm-cxx::reflection`; full-library components are `core`, `reflection`,
-`sqlite3`, `postgresql`, `mysql` and `mariadb`. Requesting a disabled backend as a required CMake
+`sqlite3`, `postgresql`, `mysql`, `mariadb` and `sqlserver`. Requesting a disabled backend as a required CMake
 component fails at configuration time. Compatibility is limited to the same
 minor release series while the library is at version `0.x`.
 

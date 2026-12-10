@@ -39,6 +39,8 @@ static_assert(not orm::test::config::expectedMysqlBackend.has_value() or
               orm::config::mysqlBackendEnabled == *orm::test::config::expectedMysqlBackend);
 static_assert(not orm::test::config::expectedMariadbBackend.has_value() or
               orm::config::mariadbBackendEnabled == *orm::test::config::expectedMariadbBackend);
+static_assert(not orm::test::config::expectedSqlServerBackend.has_value() or
+              orm::config::sqlserverBackendEnabled == *orm::test::config::expectedSqlServerBackend);
 
 struct BackendProbe
 {
@@ -60,27 +62,33 @@ void databaseSmoke(const BackendProbe& probe, const Config& config)
     constexpr auto removePlan = remove<PackageModel>().where(col<&PackageModel::id>() == param<int, 0>());
     orm::Database database{config};
     auto context = database.orm<PackageSchema>();
-    orm::migrations::Runner migrations{database,
-                                       orm::migrations::Catalog{{1,
-                                                                 "package_probe",
-                                                                 {{probe.type,
-                                                                   {"CREATE TABLE package_migration_probe(id INTEGER);",
-                                                                    "DROP TABLE package_migration_probe;",
-                                                                    {},
-                                                                    {},
-                                                                    {},
-                                                                    {}}}},
-                                                                 {},
-                                                                 {}}}};
-    migrations.up();
-    if (migrations.status().currentVersion != 1)
+    const auto migrationsExpected = probe.type != orm::db::BackendType::SqlServer;
+    if (database.getBackendCapabilities().migrations.supported != migrationsExpected)
+        throw std::runtime_error{"Unexpected migration support in the installed backend"};
+    if (migrationsExpected)
     {
-        throw std::runtime_error("Installed migration up failed");
-    }
-    migrations.down(0);
-    if (migrations.status().currentVersion != 0)
-    {
-        throw std::runtime_error("Installed migration down failed");
+        orm::migrations::Runner migrations{
+            database, orm::migrations::Catalog{{1,
+                                                "package_probe",
+                                                {{probe.type,
+                                                  {"CREATE TABLE package_migration_probe(id INTEGER);",
+                                                   "DROP TABLE package_migration_probe;",
+                                                   {},
+                                                   {},
+                                                   {},
+                                                   {}}}},
+                                                {},
+                                                {}}}};
+        migrations.up();
+        if (migrations.status().currentVersion != 1)
+        {
+            throw std::runtime_error("Installed migration up failed");
+        }
+        migrations.down(0);
+        if (migrations.status().currentVersion != 0)
+        {
+            throw std::runtime_error("Installed migration down failed");
+        }
     }
     context.createTable<PackageModel>();
     context.insert(PackageModel{1, "first"});
@@ -142,7 +150,9 @@ int main()
                          "ORM_CXX_POSTGRESQL_TEST_DATABASE"},
             BackendProbe{orm::db::BackendType::Mysql, orm::config::mysqlBackendEnabled, "ORM_CXX_MYSQL_TEST_DATABASE"},
             BackendProbe{orm::db::BackendType::Mariadb, orm::config::mariadbBackendEnabled,
-                         "ORM_CXX_MARIADB_TEST_DATABASE"}};
+                         "ORM_CXX_MARIADB_TEST_DATABASE"},
+            BackendProbe{orm::db::BackendType::SqlServer, orm::config::sqlserverBackendEnabled,
+                         "ORM_CXX_SQLSERVER_DATABASE"}};
         const auto* required = std::getenv("ORM_CXX_REQUIRE_PACKAGE_DATABASE_TESTS");
         for (const auto& probe : probes)
         {
@@ -177,6 +187,9 @@ int main()
                     break;
                 case orm::db::BackendType::Mariadb:
                     databaseSmoke(probe, orm::test::mariadbConfigFromEnvironment());
+                    break;
+                case orm::db::BackendType::SqlServer:
+                    databaseSmoke(probe, orm::test::sqlServerConfigFromEnvironment());
                     break;
                 default:
                     break;

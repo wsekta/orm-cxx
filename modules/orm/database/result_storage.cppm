@@ -78,7 +78,7 @@ public:
     }
 };
 
-/** Owns the regular SOCI values and session-bound Binary16 input buffers. */
+/** Owns the bound values and session-bound exchange buffers until execution. */
 class StatementBindings
 {
     struct BinaryParameter
@@ -96,6 +96,7 @@ class StatementBindings
     soci::values values_;
     soci::values* borrowedValues_{};
     std::vector<std::unique_ptr<BinaryParameter>> binaries_;
+    std::vector<std::pair<std::string, BoundValue>> nativeValues_;
 
 public:
     StatementBindings() = default;
@@ -104,6 +105,13 @@ public:
     auto add(soci::session& session, const BackendRuntime& runtime, std::string_view name,
              const BoundValue& bound) -> void
     {
+        if (runtime.usesNativeStatements())
+        {
+            if (bound.uuidStorage != model::UuidStorage::Native)
+                throw ConversionError{"The backend cannot bind this UUID storage representation"};
+            nativeValues_.emplace_back(name, bound);
+            return;
+        }
         if (bound.uuidStorage == model::UuidStorage::Native)
         {
             runtime.bind(values(), name, bound);
@@ -153,6 +161,17 @@ public:
     }
 
     auto exchange(soci::statement& statement) -> void;
+
+    [[nodiscard]] auto prepareNative(soci::session& session, const BackendRuntime& runtime, std::string_view sql,
+                                     bool countRows = false) const -> std::unique_ptr<BackendStatement>
+    {
+        auto statement = runtime.prepareNativeStatement(session, sql, countRows);
+        if (!statement)
+            throw std::logic_error{"A backend managed statement was not created"};
+        for (const auto& [name, value] : nativeValues_)
+            statement->bind(name, value);
+        return statement;
+    }
 
     auto values() noexcept -> soci::values&
     {
@@ -367,6 +386,36 @@ class TypedResultStorage
         throw ConversionError{"Unsupported result column type"};
     }
 
+    template <typename Consume>
+    auto readNative(soci::session& session, const BackendRuntime& runtime, std::string_view sql,
+                    const StatementBindings& parameters, Consume& consume) -> void
+    {
+        auto statement = parameters.prepareNative(session, runtime, sql);
+        statement->execute();
+        while (statement->fetch())
+        {
+            for (std::size_t index = 0; index < buffers.size(); ++index)
+            {
+                auto& buffer = *buffers[index];
+                auto value = statement->readColumn(index, buffer.column.logicalType);
+                buffer.indicator = value ? soci::i_ok : soci::i_null;
+                if (!value)
+                    continue;
+                std::visit(
+                    [&](auto&& scalar)
+                    {
+                        if constexpr (std::is_constructible_v<Storage, decltype(scalar)>)
+                            buffer.value = std::forward<decltype(scalar)>(scalar);
+                        else
+                            throw ConversionError{"The backend returned an unsupported result representation"};
+                    },
+                    std::move(*value));
+            }
+            consume(*this);
+        }
+        statement->finish();
+    }
+
 public:
     struct Properties
     {
@@ -431,8 +480,14 @@ public:
 
     template <typename Consume, typename Validate = NoResultValidation>
     auto read(soci::session& session, std::string_view sql, StatementBindings& parameters, Consume consume,
-              std::optional<BackendType> backend = std::nullopt, Validate validate = {}) -> void
+              std::optional<BackendType> backend = std::nullopt, Validate validate = {},
+              const BackendRuntime* runtime = nullptr) -> void
     {
+        if (runtime && runtime->usesNativeStatements())
+        {
+            readNative(session, *runtime, sql, parameters, consume);
+            return;
+        }
         const bool signedSqlIntegers =
             backend && (*backend == BackendType::Postgres || *backend == BackendType::Sqlite);
         // Preserve the SQL sign until checkedNumericCast runs; an unsigned

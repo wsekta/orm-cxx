@@ -468,6 +468,12 @@ auto db::BackendRuntime::executeInsertIfAbsent(soci::session& session, Statement
     binding::StatementBindings values;
     for (const auto& parameter : statement.parameters)
         values.add(session, *this, parameter);
+    if (usesNativeStatements())
+    {
+        auto prepared = values.prepareNative(session, *this, statement.sql, true);
+        prepared->execute();
+        return prepared->affectedRows();
+    }
     // `values.exchange` also wires the binary buffers, which `soci::use(values)`
     // alone cannot do, so the prepare-then-exchange order has to stay. The
     // analyzer's "impl_ uninitialized" report is a false positive on SOCI's
@@ -909,8 +915,16 @@ auto Database::executeMutation(db::StatementView statement, std::string_view ope
 
     try
     {
+        const auto& runtime = getBackend().runtime();
         for (const auto& parameter : statement.parameters)
-            parameterValues.add(sql, getBackend().runtime(), parameter);
+            parameterValues.add(sql, runtime, parameter);
+
+        if (runtime.usesNativeStatements())
+        {
+            auto prepared = parameterValues.prepareNative(sql, runtime, statement.sql, true);
+            prepared->execute();
+            return prepared->affectedRows();
+        }
 
         auto executeAndGetAffectedRows = [this](soci::statement& preparedStatement) -> std::size_t
         {
@@ -960,7 +974,23 @@ auto Database::executeSql(std::string_view statement, std::string_view operation
 
     try
     {
-        sql << std::string{statement};
+        const auto& runtime = getBackend().runtime();
+        if (runtime.usesNativeStatements())
+        {
+            const db::binding::StatementBindings bindings;
+            auto prepared = bindings.prepareNative(sql, runtime, statement);
+            prepared->execute();
+            prepared->finish();
+        }
+        else
+        {
+            sql << std::string{statement};
+        }
+    }
+    catch (const db::binding::ConversionError&)
+    {
+        throw DatabaseError{DatabaseErrorCode::Conversion, backendType, std::string{operation},
+                            "A schema statement cannot be represented by the selected backend"};
     }
     catch (const soci::soci_error& error)
     {
@@ -1043,8 +1073,16 @@ auto Database::ensureSchemaSupported(model::ModelView descriptor, bool includeJu
     if (!getBackendCapabilities().schema.boundedStringKeys)
         return;
     const auto limits = getBackendRuntimeLimits();
+    const auto& dialect = getBackend().dialect();
+    auto checkColumns = [&](std::size_t count)
+    {
+        if (limits.maxIndexColumns && count > *limits.maxIndexColumns)
+            throw DatabaseError{DatabaseErrorCode::UnsupportedFeature, backendType, std::string{operation},
+                                "The declared key has too many columns for the backend"};
+    };
     auto keySize = [&](model::ModelView endpoint)
     {
+        checkColumns(endpoint->primaryKeyIndices.size());
         std::size_t bytes{};
         for (const auto index : endpoint->primaryKeyIndices)
         {
@@ -1087,6 +1125,7 @@ auto Database::ensureSchemaSupported(model::ModelView descriptor, bool includeJu
                 part = 8;
                 break;
             }
+            part = dialect.indexColumnBytes(column.type.value(), part);
             if (part > std::numeric_limits<std::size_t>::max() - bytes)
                 throw DatabaseError{DatabaseErrorCode::UnsupportedFeature, backendType, std::string{operation},
                                     "The declared key exceeds the backend index budget"};
@@ -1109,7 +1148,9 @@ auto Database::ensureSchemaSupported(model::ModelView descriptor, bool includeJu
         for (const auto& relation : descriptor->relations)
             if (relation.kind == model::RelationKind::ManyToMany && relation.junction.owningSide)
             {
-                const auto targetBytes = keySize(descriptor.resolveTarget(relation));
+                const auto target = descriptor.resolveTarget(relation);
+                const auto targetBytes = keySize(target);
+                checkColumns(descriptor->primaryKeyIndices.size() + target->primaryKeyIndices.size());
                 if (targetBytes > std::numeric_limits<std::size_t>::max() - ownerBytes)
                     throw DatabaseError{DatabaseErrorCode::UnsupportedFeature, backendType, std::string{operation},
                                         "The declared junction key exceeds the backend index budget"};
@@ -1152,8 +1193,17 @@ auto Database::relationEndpointExists(model::ModelView model, const db::binding:
 
     try
     {
+        const auto& runtime = getBackend().runtime();
         for (const auto& parameter : statement.parameters)
-            parameterValues.add(sql, getBackend().runtime(), parameter);
+            parameterValues.add(sql, runtime, parameter);
+        if (runtime.usesNativeStatements())
+        {
+            auto prepared = parameterValues.prepareNative(sql, runtime, statement.sql);
+            prepared->execute();
+            const auto result = prepared->fetch() ? prepared->readColumn(0, model::ColumnType::LongLong) : std::nullopt;
+            prepared->finish();
+            return result && std::get<long long>(*result) > 0;
+        }
         soci::statement prepared{sql};
         prepared.alloc();
         prepared.prepare(statement.sql);
@@ -1199,6 +1249,7 @@ auto Database::tableExists(std::string_view tableName) -> bool
 auto Database::ensureRelationTableEndpointsExist(model::ModelView owner) -> void
 {
     const auto& capabilities = getBackendCapabilities();
+    const auto& dialect = getBackend().dialect();
     requireCapability(capabilities.schema.createTableIfNotExists, "create relation tables",
                       "idempotent table creation is not supported");
     requireCapability(capabilities.schema.compositePrimaryKeys, "create relation tables",
@@ -1214,6 +1265,8 @@ auto Database::ensureRelationTableEndpointsExist(model::ModelView owner) -> void
     for (const auto* relation : detail::owningJunctionRelations(owner))
     {
         const auto target = detail::requireOwningJunctionTarget(owner, *relation);
+        requireCapability(dialect.supportsJunctionEndpoints(owner->tableName, target->tableName),
+                          "create relation tables", "The backend cannot cascade both sides of this junction");
         const auto ownerPrimaryKey = db::binding::getPrimaryKeyColumns(owner);
         const auto targetPrimaryKey = db::binding::getPrimaryKeyColumns(*target);
 
@@ -1373,6 +1426,8 @@ auto Database::ensureQuerySupported(model::ModelView descriptor, const query::de
     requirements.shouldJoin = spec.shouldJoin;
     requirements.hasLimit = spec.limit.has_value();
     requirements.hasOffset = spec.offset.has_value();
+    requirements.literalLimit = spec.limit.value_or(0);
+    requirements.literalOffset = spec.offset.value_or(0);
     for (const auto& order : spec.orderBy)
         requirements.orders.push_back({order.isRaw ? db::detail::SqlSource{} : columnSource(order.column),
                                        order.direction, order.isRaw, order.rawSql});
@@ -1491,6 +1546,14 @@ auto Database::ensureQuerySupported(model::ModelView descriptor, db::detail::Sql
         if (capabilities.query.offsetRequiresOrderBy && spec.orders.empty())
             throw DatabaseError{DatabaseErrorCode::UnsupportedFeature, backendType, "select",
                                 "This backend requires ORDER BY when OFFSET is used"};
+    }
+    if ((spec.hasLimit || spec.hasOffset) && !spec.boundPagination)
+    {
+        const db::PaginationSpec pagination{.limit = spec.hasLimit ? std::optional{spec.literalLimit} : std::nullopt,
+                                            .offset = spec.hasOffset ? std::optional{spec.literalOffset} : std::nullopt,
+                                            .hasOrderBy = !spec.orders.empty()};
+        requireCapability(dialect.supportsPagination(pagination), "select",
+                          "The pagination values exceed the backend limits");
     }
     if (!spec.projections.empty())
         requireCapability(capabilities.query.projections, "select projection", "projections are not supported");

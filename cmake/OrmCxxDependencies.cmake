@@ -117,10 +117,37 @@ function(orm_cxx_add_runtime_dependencies source_dir)
         set(mysql_family_enabled ON)
         list(APPEND soci_components mysql)
     endif()
+    set(ORM_CXX_ODBC_TARGET
+        ""
+        PARENT_SCOPE
+    )
+    if(ORM_CXX_ENABLE_SQLSERVER_BACKEND)
+        list(APPEND soci_components odbc)
+        if(WIN32)
+            set(ORM_CXX_ODBC_TARGET
+                odbc32
+                PARENT_SCOPE
+            )
+        elseif(VCPKG_TARGET_TRIPLET AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # The vcpkg target also supplies the libltdl dependency of static unixODBC.
+            find_package(unofficial-unixodbc CONFIG REQUIRED)
+            set(ORM_CXX_ODBC_TARGET
+                unofficial::unixodbc::unixodbc
+                PARENT_SCOPE
+            )
+        else()
+            find_package(ODBC REQUIRED)
+            set(ORM_CXX_ODBC_TARGET
+                ODBC::ODBC
+                PARENT_SCOPE
+            )
+        endif()
+    endif()
     set(soci_export_core Core)
     set(soci_export_sqlite3 SQLite3)
     set(soci_export_postgresql PostgreSQL)
     set(soci_export_mysql MySQL)
+    set(soci_export_odbc ODBC)
     set(soci_export_components)
     foreach(component IN LISTS soci_components)
         list(APPEND soci_export_components "${soci_export_${component}}")
@@ -130,7 +157,7 @@ function(orm_cxx_add_runtime_dependencies source_dir)
         PARENT_SCOPE
     )
     # Clear inherited targets so disabled drivers never leak into the link interface.
-    foreach(component CORE SQLITE3 POSTGRESQL MYSQL)
+    foreach(component CORE SQLITE3 POSTGRESQL MYSQL ODBC)
         set(ORM_CXX_SOCI_${component}_TARGET
             ""
             PARENT_SCOPE
@@ -152,6 +179,8 @@ function(orm_cxx_add_runtime_dependencies source_dir)
                 set(soci_target "SOCI::soci_${component}")
             elseif(TARGET SOCI::soci_${component}_static)
                 set(soci_target "SOCI::soci_${component}_static")
+            elseif(component STREQUAL "odbc" AND TARGET soci::soci_odbc)
+                set(soci_target soci::soci_odbc)
             else()
                 message(FATAL_ERROR "The installed SOCI package does not provide its ${component} target.")
             endif()
@@ -206,6 +235,7 @@ function(orm_cxx_add_runtime_dependencies source_dir)
         TARGET soci_sqlite3
         OR TARGET soci_postgresql
         OR TARGET soci_mysql
+        OR TARGET soci_odbc
     )
         message(FATAL_ERROR "orm-cxx requires soci_core when SOCI targets are supplied by a parent project.")
     else()
@@ -222,7 +252,7 @@ function(orm_cxx_add_runtime_dependencies source_dir)
         set(SOCI_DB2 OFF)
         set(SOCI_FIREBIRD OFF)
         set(SOCI_MYSQL "${mysql_family_enabled}")
-        set(SOCI_ODBC OFF)
+        set(SOCI_ODBC "${ORM_CXX_ENABLE_SQLSERVER_BACKEND}")
         set(SOCI_ORACLE OFF)
         set(SOCI_POSTGRESQL "${ORM_CXX_ENABLE_POSTGRESQL_BACKEND}")
         set(SOCI_SQLITE3 "${ORM_CXX_ENABLE_SQLITE_BACKEND}")

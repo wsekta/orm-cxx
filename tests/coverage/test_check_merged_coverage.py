@@ -32,12 +32,13 @@ class MergedCoverageTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def run_gate(self, reports=None):
+    def run_gate(self, reports=None, sqlserver_report=None):
         return subprocess.run(
             [
                 sys.executable,
                 str(SCRIPT),
                 *(str(report) for report in (reports or [self.sqlite, self.postgresql])),
+                *(["--sqlserver-report", str(sqlserver_report)] if sqlserver_report else []),
                 "--source-root",
                 str(self.root),
                 "--output",
@@ -113,6 +114,48 @@ class MergedCoverageTests(unittest.TestCase):
         result = self.run_gate(reports)
         self.assertEqual(result.returncode, 1)
         self.assertIn("is missing", result.stderr)
+
+    def test_sqlserver_shared_lines_merge_and_its_adapter_stays_in_its_own_report(self):
+        sqlserver_source = self.root / "src/database/sqlserver/Native.cpp"
+        sqlserver_source.parent.mkdir(parents=True)
+        sqlserver_source.write_text("experimental\n", encoding="utf-8")
+        self.report(self.sqlite, "/legacy", {1: 1, 2: 0})
+        sqlserver = self.root / "sqlserver.lcov"
+        experimental = "SF:/builder/src/database/sqlserver/Native.cpp\nDA:1,0\nend_of_record\n"
+        sqlserver.write_text("SF:/builder/src/example.cpp\nDA:2,1\nend_of_record\n" + experimental, encoding="utf-8")
+        result = self.run_gate([self.sqlite], sqlserver)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2/2 (0 missing)", result.stdout)
+        self.assertNotIn("Native.cpp", self.output.read_text(encoding="utf-8"))
+        self.assertIn(experimental, sqlserver.read_text(encoding="utf-8"))
+
+    def test_sqlserver_supplement_does_not_hide_shared_or_legacy_misses(self):
+        shared_source = self.root / "src/database/sqlserver_common.cpp"
+        shared_source.parent.mkdir()
+        shared_source.write_text("shared\n", encoding="utf-8")
+        self.report(self.sqlite, "/legacy", {1: 1, 2: 0})
+        sqlserver = self.root / "sqlserver.lcov"
+        sqlserver.write_text("SF:/builder/src/database/sqlserver_common.cpp\nDA:1,0\nend_of_record\n", encoding="utf-8")
+        result = self.run_gate([self.sqlite], sqlserver)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("src/example.cpp:2", result.stdout)
+        self.assertIn("src/database/sqlserver_common.cpp:1", result.stdout)
+
+    def test_missing_empty_or_experimental_only_sqlserver_supplement_fails(self):
+        sqlserver_source = self.root / "src/database/sqlserver/Native.cpp"
+        sqlserver_source.parent.mkdir(parents=True)
+        sqlserver_source.write_text("experimental\n", encoding="utf-8")
+        self.report(self.sqlite, "/legacy", {1: 1, 2: 1})
+        sqlserver = self.root / "sqlserver.lcov"
+        inputs = ((None, "is missing"), ("", "is empty"),
+                  ("SF:/builder/src/database/sqlserver/Native.cpp\nDA:1,1\nend_of_record\n", "no shared sources"))
+        for contents, expected in inputs:
+            if contents is not None:
+                sqlserver.write_text(contents, encoding="utf-8")
+            with self.subTest(expected=expected):
+                result = self.run_gate([self.sqlite], sqlserver)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(expected, result.stderr)
 
 
 if __name__ == "__main__":

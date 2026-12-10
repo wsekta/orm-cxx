@@ -54,7 +54,7 @@ The remaining fragments are independent examples. In each case, the
 
 Constructing `Database{config}` synchronously opens and initializes the session,
 or throws `DatabaseError` with operation `connect`. There is no empty constructor.
-The four owned configuration values are available even in core-only builds:
+The owned configuration values are available even in core-only builds:
 
 | Configuration | Backend | Source |
 | --- | --- | --- |
@@ -62,6 +62,7 @@ The four owned configuration values are available even in core-only builds:
 | `PostgresConfig` | PostgreSQL | Optional libpq connection fields |
 | `MysqlConfig` | MySQL | Optional Oracle MySQL client connection fields |
 | `MariadbConfig` | MariaDB | Optional Oracle MySQL client connection fields |
+| `SqlServerConfig` | SQL Server | TCP host, database, SQL login and password. Port defaults to 1433. |
 
 All adapters default to disabled at build time. Using a configuration whose
 adapter is not registered throws `UnsupportedBackend`. Selection uses
@@ -76,7 +77,7 @@ server.disconnect();
 server.connect(orm::PostgresConfig{.database = "application"});
 ```
 
-Server strings, port and connection timeout are optional. Omitted fields are not
+PostgreSQL and MySQL-family strings, port and connection timeout are optional. Omitted fields are not
 sent, preserving client and environment defaults. An explicitly empty string is
 preserved as a distinct value; the native client decides its meaning. Omitting
 credentials does not imply anonymous login. PostgreSQL still authenticates a role;
@@ -95,6 +96,11 @@ key paths. `MysqlTls` provides corresponding `MysqlSslMode` and paths for both
 MySQL-family configurations. Empty TLS fields preserve native policy; specifying
 a CA does not implicitly choose a verification mode. PostgreSQL also exposes
 `passfile`; MySQL-family configurations expose `socket`. See [Backends](backends.md).
+
+`SqlServerConfig` uses SQL authentication with Microsoft ODBC Driver 18.
+It enables encryption and validates the server certificate by default.
+`trustServerCertificate = true` explicitly accepts the certificate on a
+controlled test instance. See the [SQL Server connection example](backends.md#sql-server).
 
 `connect(config)` on an active owner throws `AlreadyConnected`. Call
 `disconnect()` first; it rolls back an active transaction and reports rollback

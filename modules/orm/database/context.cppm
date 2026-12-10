@@ -453,14 +453,16 @@ export
             std::vector<Result> result;
             try
             {
+                const auto& runtime = database_->getBackend().runtime();
                 db::binding::StatementBindings parameterValues;
                 for (const auto& parameter : statement.parameters)
                 {
                     database_->ensureBoundValueSupported(parameter.getBoundValue(), operation);
-                    parameterValues.add(database_->sql, database_->getBackend().runtime(), parameter);
+                    parameterValues.add(database_->sql, runtime, parameter);
                 }
                 std::optional<db::binding::TypedResultStorage> storage;
-                if (db::binding::hasEncodedResult(resultColumns) || parameterValues.hasBinary())
+                if (runtime.usesNativeStatements() || db::binding::hasEncodedResult(resultColumns) ||
+                    parameterValues.hasBinary())
                     storage.emplace(std::move(resultColumns));
                 if constexpr (Projection)
                 {
@@ -476,7 +478,7 @@ export
                                 result.push_back(std::move(payload.value));
                             },
                             database_->backendType, [&](const db::BoundValue& value)
-                            { database_->ensureBoundValueSupported(value, operation); });
+                            { database_->ensureBoundValueSupported(value, operation); }, &runtime);
                     }
                     else
                     {
@@ -504,7 +506,7 @@ export
                                     result.push_back(std::move(payload.value));
                                 },
                                 database_->backendType, [&](const db::BoundValue& value)
-                                { database_->ensureBoundValueSupported(value, operation); });
+                                { database_->ensureBoundValueSupported(value, operation); }, &runtime);
                         }
                         else
                         {
@@ -576,13 +578,19 @@ export
                                                                                            indicator);
 
                 db::binding::StatementBindings parameterValues;
+                const auto& runtime = database_->getBackend().runtime();
                 const auto parameterCount = detail::bindModelParameters(
-                    database_->getBackend().runtime(), parameterValues, database_->sql, database_->backendType,
-                    serializedModel, model, database_->getBackendCapabilities().valueLimits,
-                    database_->getBackendRuntimeLimits());
+                    runtime, parameterValues, database_->sql, database_->backendType, serializedModel, model,
+                    database_->getBackendCapabilities().valueLimits, database_->getBackendRuntimeLimits());
                 database_->ensureStatementWithinBindLimit(parameterCount, "insert");
 
-                if (parameterCount == 0)
+                if (runtime.usesNativeStatements())
+                {
+                    auto statement = parameterValues.prepareNative(database_->sql, runtime, command);
+                    statement->execute();
+                    statement->finish();
+                }
+                else if (parameterCount == 0)
                 {
                     database_->sql << command;
                 }
@@ -1206,11 +1214,12 @@ export
             std::map<db::binding::PrimaryKey, std::vector<Target>, db::binding::PrimaryKeyLess>& groupedTargets) -> void
         {
             database_->ensureStatementWithinBindLimit(statement.parameters.size(), "include collection");
+            const auto& runtime = database_->getBackend().runtime();
             db::binding::StatementBindings parameterValues;
             for (const auto& parameter : statement.parameters)
             {
                 database_->ensureBoundValueSupported(parameter.getBoundValue(), "include collection");
-                parameterValues.add(database_->sql, database_->getBackend().runtime(), parameter);
+                parameterValues.add(database_->sql, runtime, parameter);
             }
             constexpr auto owner = model::modelView<SchemaType, Owner>();
             std::vector<db::binding::ResultColumn> columns;
@@ -1220,7 +1229,7 @@ export
             auto targetColumns = db::binding::modelResultColumns(model::modelView<SchemaType, Target>(), JoinedValues);
             for (auto& column : targetColumns)
                 columns.push_back(std::move(column));
-            if (db::binding::hasEncodedResult(columns) || parameterValues.hasBinary())
+            if (runtime.usesNativeStatements() || db::binding::hasEncodedResult(columns) || parameterValues.hasBinary())
             {
                 db::binding::TypedResultStorage storage{std::move(columns)};
                 storage.read(
@@ -1233,7 +1242,7 @@ export
                         groupedTargets[payload.ownerKey].push_back(std::move(payload.value));
                     },
                     database_->backendType, [&](const db::BoundValue& value)
-                    { database_->ensureBoundValueSupported(value, "include collection"); });
+                    { database_->ensureBoundValueSupported(value, "include collection"); }, &runtime);
                 return;
             }
             soci::rowset<db::binding::CollectionPayload<Owner, Target, SchemaType, JoinedValues>> preparedRowSet =

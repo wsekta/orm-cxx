@@ -328,6 +328,7 @@ try
     const auto* postgresql = registered(orm::db::BackendType::Postgres);
     const auto* mysql = registered(orm::db::BackendType::Mysql);
     const auto* mariadb = registered(orm::db::BackendType::Mariadb);
+    const auto* sqlServer = registered(orm::db::BackendType::SqlServer);
 
     if ((sqlite != nullptr) != orm::config::sqliteBackendEnabled)
     {
@@ -348,6 +349,11 @@ try
         (mariadb != nullptr and mariadb->type() != orm::db::BackendType::Mariadb))
     {
         return 6;
+    }
+    if ((sqlServer != nullptr) != orm::config::sqlserverBackendEnabled or
+        (sqlServer != nullptr and sqlServer->type() != orm::db::BackendType::SqlServer))
+    {
+        return 24;
     }
     const ConsumerDialect dialect;
     const auto model = orm::modelView<consumer_models::Schema, consumer_models::ConsumerModel>();

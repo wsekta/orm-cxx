@@ -20,7 +20,8 @@
                 "ORM_CXX_ENABLE_SQLITE_BACKEND": false,
                 "ORM_CXX_ENABLE_POSTGRESQL_BACKEND": false,
                 "ORM_CXX_ENABLE_MYSQL_BACKEND": false,
-                "ORM_CXX_ENABLE_MARIADB_BACKEND": false
+                "ORM_CXX_ENABLE_MARIADB_BACKEND": false,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": false
             }
         },
         {
@@ -124,7 +125,8 @@
                 "ORM_CXX_ENABLE_POSTGRESQL_BACKEND": true,
                 "ORM_CXX_ENABLE_SQLITE_BACKEND": true,
                 "ORM_CXX_ENABLE_MYSQL_BACKEND": true,
-                "ORM_CXX_ENABLE_MARIADB_BACKEND": true
+                "ORM_CXX_ENABLE_MARIADB_BACKEND": true,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true
             }
         },
         {
@@ -295,7 +297,9 @@
                 "ORM_CXX_ENABLE_MARIADB_BACKEND": true,
                 "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": true,
                 "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": true,
-                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true
+                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true,
+                "ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS": true
             }
         },
         {
@@ -365,7 +369,9 @@
                 "ORM_CXX_ENABLE_MARIADB_BACKEND": true,
                 "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": true,
                 "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": true,
-                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true
+                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true,
+                "ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS": true
             }
         },
         {
@@ -421,7 +427,9 @@
                 "ORM_CXX_ENABLE_MARIADB_BACKEND": true,
                 "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": true,
                 "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": true,
-                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true
+                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true,
+                "ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS": true
             }
         },
         {
@@ -477,7 +485,9 @@
                 "ORM_CXX_ENABLE_MARIADB_BACKEND": true,
                 "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": true,
                 "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": true,
-                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true
+                "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true,
+                "ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS": true
             }
         },
         {
@@ -537,7 +547,8 @@
                 "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": false,
                 "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": false,
                 "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": false,
-                "VCPKG_MANIFEST_FEATURES": "sqlite;postgresql;mysql;mariadb"
+                "VCPKG_MANIFEST_FEATURES": "sqlite;postgresql;mysql;mariadb;sqlserver",
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true
             }
         },
         {
@@ -580,6 +591,20 @@
                 "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": false,
                 "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": false,
                 "ORM_CXX_ENABLE_MARIADB_INTEGRATION_TESTS": true
+            }
+        },
+        {
+            "name": "linux-clang-sqlserver-coverage",
+            "displayName": "Clang coverage / sqlserver",
+            "inherits": "linux-clang-coverage",
+            "cacheVariables": {
+                "ORM_CXX_ENABLE_SQLITE_BACKEND": false,
+                "ORM_CXX_ENABLE_POSTGRESQL_BACKEND": false,
+                "ORM_CXX_ENABLE_MYSQL_BACKEND": false,
+                "ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS": false,
+                "ORM_CXX_ENABLE_MYSQL_INTEGRATION_TESTS": false,
+                "ORM_CXX_ENABLE_SQLSERVER_BACKEND": true,
+                "ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS": true
             }
         }
     ],
@@ -805,6 +830,14 @@
         {
             "name": "linux-clang-mariadb-coverage",
             "configurePreset": "linux-clang-mariadb-coverage",
+            "configuration": "Debug",
+            "targets": [
+                "orm-cxx-coverage"
+            ]
+        },
+        {
+            "name": "linux-clang-sqlserver-coverage",
+            "configurePreset": "linux-clang-sqlserver-coverage",
             "configuration": "Debug",
             "targets": [
                 "orm-cxx-coverage"
@@ -1265,6 +1298,20 @@
             "configuration": "Debug",
             "environment": {
                 "LLVM_PROFILE_FILE": "${sourceDir}/build/linux-clang-mariadb-coverage/ctest-%p.profraw"
+            },
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error"
+            }
+        },
+        {
+            "name": "linux-clang-sqlserver-coverage",
+            "configurePreset": "linux-clang-sqlserver-coverage",
+            "configuration": "Debug",
+            "environment": {
+                "LLVM_PROFILE_FILE": "${sourceDir}/build/linux-clang-sqlserver-coverage/ctest-%p.profraw"
             },
             "output": {
                 "outputOnFailure": true
@@ -1952,6 +1999,23 @@
                 {
                     "type": "test",
                     "name": "linux-clang-mariadb-coverage"
+                }
+            ]
+        },
+        {
+            "name": "linux-clang-sqlserver-coverage",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "linux-clang-sqlserver-coverage"
+                },
+                {
+                    "type": "build",
+                    "name": "linux-clang-sqlserver-coverage"
+                },
+                {
+                    "type": "test",
+                    "name": "linux-clang-sqlserver-coverage"
                 }
             ]
         }

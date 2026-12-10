@@ -3,7 +3,7 @@
 from itertools import combinations
 
 
-BACKENDS = ("sqlite", "postgresql", "mysql", "mariadb")
+BACKENDS = ("sqlite", "postgresql", "mysql", "mariadb", "sqlserver")
 PROFILES = ("core",) + tuple(
     "+".join(selected)
     for size in range(1, len(BACKENDS) + 1)

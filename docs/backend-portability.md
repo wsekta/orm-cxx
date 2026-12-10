@@ -1,6 +1,6 @@
 # Backend portability
 
-`orm-cxx` treats SQLite, PostgreSQL, MySQL and MariaDB as equal adapters.
+`orm-cxx` provides SQLite, PostgreSQL, MySQL, MariaDB and SQL Server adapters.
 All backend selections are explicit and default to disabled.
 Its portability layer requires live behavior verification instead of treating
 an enum value or a generated SQL string as proof of backend support.
@@ -136,15 +136,20 @@ of every compiler and every database:
 | Job | Environment | Required checks |
 | --- | --- | --- |
 | Core | GCC 15, Clang 18–20 and MSVC without database clients | Unit, compile contracts and core consumer |
-| All adapters | GCC 15 and Clang 18–20 with real services; MSVC compile/link | Equal conformance profiles and all 16 consumer subsets |
+| All adapters | GCC 15 and Clang 18–20 with real services; MSVC compile/link | Common conformance profiles and all 32 consumer subsets |
 | Quality and docs | Clang 18 with every selected client | Formatting, static analysis for every adapter, documentation validation |
-| Coverage | Clang 18, core plus four independent adapters | Merge every report; require 100% lines |
-| Packages | Conan/vcpkg, Linux/Windows, all 16 subsets | Positive and disabled-provider compile contracts; live CRUD and migrations on Linux |
+| Coverage | Clang 18 | Require 100% line coverage across the core and supported adapters with shared-source coverage from SQL Server. Export the full experimental profile separately. |
+| Packages | Conan/vcpkg, Linux/Windows, all 32 subsets | Positive and disabled-provider compile contracts. Run live CRUD and migrations where supported. |
 
 A backend receives additional operating-system or compiler jobs only when those
 combinations are publicly supported. A claimed server-version range must be
 represented at its boundaries in CI; otherwise documentation must name only the
 version actually verified.
+
+The strict coverage merge takes every line from the core and supported adapter
+reports. It also takes each shared-source line from the SQL Server report. The
+SQL Server files under `src/database/sqlserver/` appear in the full experimental
+report. Each required input must be present and populated for the strict merge.
 
 ## Definition of Done
 

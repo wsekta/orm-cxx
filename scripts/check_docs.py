@@ -24,12 +24,14 @@ ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"\[[^\]]*\]\(([^\s)]+)\)")
 INCLUDE = re.compile(r"<!-- include: ([^\n]+) -->\s*```[^\n]*\n(.*?)\n```", re.S)
 FENCED = re.compile(r"^([ \t]*)(`{3,}|~{3,})[^\n]*\n(.*?)^\1\2[ \t]*$", re.M | re.S)
+BACKEND_NAMES = ("Sqlite", "Postgresql", "Mysql", "Mariadb", "SqlServer")
 REQUIRED = {
     "orm::Database": {"connect", "orm", "beginTransaction"},
     "orm::SqliteConfig": {"database", "openMode", "busyTimeout"},
     "orm::PostgresConfig": {"host", "database", "password", "passfile", "tls"},
     "orm::MysqlConfig": {"host", "database", "password", "socket", "tls"},
     "orm::MariadbConfig": {"host", "database", "password", "socket", "tls"},
+    "orm::SqlServerConfig": {"host", "port", "database", "user", "password", "trustServerCertificate"},
     "orm::db::ConnectionConfigView": {"get", "backendType"},
     "orm::OrmContext": {"select", "insert", "update", "remove"},
     "orm::Query": {"where"},
@@ -37,7 +39,7 @@ REQUIRED = {
     "orm::migrations::MigrationProject": {"compare", "make", "finalize"},
     "orm::reflection::FixedString": set(),
     **{f"orm::db::{name.lower()}::{name}Backend": {"capabilities"}
-       for name in ("Sqlite", "Postgresql", "Mysql", "Mariadb")},
+       for name in BACKEND_NAMES},
 }
 
 
@@ -133,7 +135,7 @@ def prepare_inputs(root, work):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(documentation_source(path.read_text(encoding="utf-8")), encoding="utf-8")
     replacements = {}
-    for name in ("Sqlite", "Postgresql", "Mysql", "Mariadb"):
+    for name in BACKEND_NAMES:
         replacements[f"ORM_CXX_{name.upper()}_BACKEND_ENABLED"] = "true"
         replacements[f"ORM_CXX_{name.upper()}_BACKEND_DECLARATIONS"] = (
             root / f"cmake/{name}BackendDeclarations.cppm.in").read_text(encoding="utf-8")

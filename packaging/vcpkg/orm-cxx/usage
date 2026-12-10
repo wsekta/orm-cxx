@@ -15,6 +15,7 @@ For reflection without database dependencies in the consuming target:
 
 The package supplies interface sources and native CMake metadata. CMake builds
 BMIs for the consumer locally. Configure the consumer with -G Ninja.
-All database adapters default to disabled. Select sqlite, postgresql, mysql and
-mariadb features independently. MySQL and MariaDB share one Oracle MySQL client
-and SOCI mysql driver. A dependency without features selects core-only.
+All database adapters default to disabled. Select sqlite, postgresql, mysql,
+mariadb and sqlserver features independently. MySQL and MariaDB share one Oracle
+MySQL client and SOCI mysql driver. SQL Server requires the Microsoft ODBC Driver
+18 at runtime. A dependency without features selects core-only.
