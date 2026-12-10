@@ -1,7 +1,7 @@
 # Backends
 
-`orm-cxx` treats SQLite, PostgreSQL, MySQL and MariaDB as equal, independently
-selected adapters. All four build options default to `OFF`. The default library
+`orm-cxx` provides independently selected SQLite, PostgreSQL, MySQL, MariaDB,
+and SQL Server adapters. All build options default to `OFF`. The default library
 and developer test profile use the backend-independent core and SOCI core.
 
 ## Support status
@@ -12,7 +12,7 @@ and developer test profile use the backend-independent core and SOCI core.
 | PostgreSQL | Supported | Live common conformance on PostgreSQL 15 and 18; GCC and Clang; Clang coverage; MSVC compile/link |
 | MySQL | Supported | Common conformance for 8.4 and 9.7; GCC and Clang; Clang coverage; MSVC compile/link |
 | MariaDB | Supported | Common conformance for 11.4, 11.8 and 12.3; GCC and Clang; Clang coverage; MSVC compile/link |
-| ODBC | Future | Not currently available |
+| SQL Server | Experimental | SQL Server 2022 x64 with Microsoft ODBC Driver 18 on Linux and Windows |
 | Oracle | Future | Not currently available |
 | Firebird | Future | Not currently available |
 | DB2 | Future | Not currently available |
@@ -25,11 +25,10 @@ qualify as support.
 
 ## Compatibility at a glance
 
-SQLite, PostgreSQL, MySQL and MariaDB are equal supported backends for the shared ORM
-contract. Supported does not mean that their native SQL semantics or every
-optional capability are identical. Applications can use the same model, CRUD,
+The adapters share an ORM contract for model, CRUD,
 projection, transaction, and relation APIs; capability reporting exposes the
 intentional differences before SQL execution.
+See the [SQL Server profile](#sql-server) for its experimental capabilities.
 
 | Contract area | SQLite | PostgreSQL | MySQL | MariaDB |
 | --- | --- | --- | --- | --- |
@@ -322,12 +321,48 @@ MariaDB Connector/C is not a second dependency. On Debian,
 `default-libmysqlclient-dev` selects MariaDB Connector/C. Use
 `scripts/install_mysql_client_debian.sh` for the Oracle 8.4 LTS client.
 
+## SQL Server
+
+Enable `ORM_CXX_ENABLE_SQLSERVER_BACKEND` and install Microsoft ODBC Driver 18
+for SQL Server. The connection uses TCP and SQL authentication. Install the
+driver on each host that runs the application. On Linux, register it with the
+driver manager used by the application.
+
+```cpp
+orm::Database database{orm::SqlServerConfig{
+    .host = "sql.example.com",
+    .database = "application",
+    .user = "application",
+    .password = password,
+}};
+```
+
+Connection fields accept nonempty printable ASCII, and model text accepts
+UTF-8. Port 1433 and certificate verification are the defaults. Set
+`trustServerCertificate = true` to opt in on a controlled test server with a
+self-signed certificate. The login must use `dbo` as its default schema.
+
+The adapter implements scalar CRUD, projections, aggregate projections,
+transactions and collection relations. Offset pagination requires `orderBy`.
+The adapter uses `NVARCHAR` for UTF-8 strings and limits prepared statements
+to 2,000 bound values. The maximum portable text key size depends on the full
+900-byte index key budget, including the other columns in a composite key.
+Junction foreign keys follow SQL Server cascade path limits. The database
+collation determines string comparison, ordering and `LIKE` behavior.
+Migrations, `insertMany`, native date/time and UUID fields, and full-model
+grouping are unavailable in this profile. `BackendCapabilities` reports
+optional operations before execution.
+
+The installed CMake component and vcpkg feature are both `sqlserver`. The Conan
+option is `with_sqlserver`. See [Package managers and releases](packaging.md).
+
 ## Build configuration
 
 The independent options are `ORM_CXX_ENABLE_SQLITE_BACKEND`,
-`ORM_CXX_ENABLE_POSTGRESQL_BACKEND`, `ORM_CXX_ENABLE_MYSQL_BACKEND` and
-`ORM_CXX_ENABLE_MARIADB_BACKEND`. All default to `OFF`; all 16 subsets,
-including the core-only developer build, are supported.
+`ORM_CXX_ENABLE_POSTGRESQL_BACKEND`, `ORM_CXX_ENABLE_MYSQL_BACKEND`,
+`ORM_CXX_ENABLE_MARIADB_BACKEND` and `ORM_CXX_ENABLE_SQLSERVER_BACKEND`.
+All default to `OFF`, including the core-only developer build. All 32
+combinations have package build profiles.
 
 ```sh
 cmake -S . -B build/mysql -G Ninja -DORM_CXX_ENABLE_MYSQL_BACKEND=ON
@@ -336,9 +371,9 @@ cmake -S . -B build/mysql -G Ninja -DORM_CXX_ENABLE_MYSQL_BACKEND=ON
 A disabled adapter omits implementation sources, its client and SOCI driver
 link, complete generated provider declarations and registry factory. SOCI core
 remains required. The target is always `orm-cxx::orm-cxx`.
-The generated module exposes four booleans in `orm::config`:
-`sqliteBackendEnabled`, `postgresqlBackendEnabled`, `mysqlBackendEnabled` and
-`mariadbBackendEnabled`. Parent-project tests and examples default to `OFF`.
+The generated module exposes `sqliteBackendEnabled`, `postgresqlBackendEnabled`,
+`mysqlBackendEnabled`, `mariadbBackendEnabled` and `sqlserverBackendEnabled` in
+`orm::config`. Parent-project tests and examples default to `OFF`.
 
 Each server has an independent `ORM_CXX_ENABLE_<BACKEND>_INTEGRATION_TESTS`
 option and typed `ORM_CXX_<BACKEND>_TEST_*` fields. Live tests use isolated PostgreSQL
@@ -349,8 +384,15 @@ PostgreSQL `PASSFILE` and MySQL-family `SOCKET`. Omitted fields preserve native
 client defaults; an explicitly empty string is preserved. SSL mode text follows
 the [migration CLI](schema-migrations.md). A failed live connection is an error.
 
+For `ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS`, provide the
+`ORM_CXX_SQLSERVER_HOST`, `ORM_CXX_SQLSERVER_PORT`, `ORM_CXX_SQLSERVER_DATABASE`,
+`ORM_CXX_SQLSERVER_USER` and `ORM_CXX_SQLSERVER_PASSWORD` settings. Set
+`ORM_CXX_SQLSERVER_TRUST_SERVER_CERTIFICATE=1` when using a self-signed test
+server. Use a disposable instance with a login that can create and drop test
+databases.
+
 ```sh
-docker compose --profile all-backends up --detach --wait postgres mysql mariadb
+docker compose --profile all-backends up --detach --wait postgres mysql mariadb sqlserver
 docker compose run --rm \
   -e ORM_CXX_POSTGRESQL_TEST_HOST=postgres -e ORM_CXX_POSTGRESQL_TEST_PORT=5432 \
   -e ORM_CXX_POSTGRESQL_TEST_DATABASE=orm_cxx -e ORM_CXX_POSTGRESQL_TEST_USER=orm_cxx \
@@ -361,18 +403,24 @@ docker compose run --rm \
   -e ORM_CXX_MARIADB_TEST_HOST=mariadb -e ORM_CXX_MARIADB_TEST_PORT=3306 \
   -e ORM_CXX_MARIADB_TEST_DATABASE=orm_cxx -e ORM_CXX_MARIADB_TEST_USER=root \
   -e ORM_CXX_MARIADB_TEST_PASSWORD=orm_cxx \
+  -e ORM_CXX_SQLSERVER_HOST=sqlserver -e ORM_CXX_SQLSERVER_PORT=1433 \
+  -e ORM_CXX_SQLSERVER_DATABASE=orm_cxx_probe -e ORM_CXX_SQLSERVER_USER=sa \
+  -e ORM_CXX_SQLSERVER_PASSWORD="${ORM_CXX_SQLSERVER_PASSWORD:-OrmCxxSqlServer!1}" \
+  -e ORM_CXX_SQLSERVER_TRUST_SERVER_CERTIFICATE=1 \
   dev cmake --workflow --preset linux-clang-all-backends
 ```
 
 Single-adapter presets have suffixes `sqlite`, `postgresql`, `mysql` and
-`mariadb`; `all-backends` enables all four. Base `*-debug` presets select core.
-Clang 18 exports independent core and four adapter coverage reports, merged
-into the common 100% line coverage gate.
+`mariadb`. `all-backends` enables all five adapters. Base `*-debug` presets select core.
+Clang 18 merges the core and four supported adapter coverage reports with
+shared-source coverage from the SQL Server profile. The merged report requires
+100% line coverage. The full SQL Server report also includes the experimental
+adapter sources under `src/database/sqlserver/` and is uploaded separately.
 
 Windows selects dependencies explicitly:
 
 ```powershell
-.\externals\vcpkg\vcpkg.exe install --x-feature=sqlite --x-feature=postgresql --x-feature=mysql --x-feature=mariadb
+.\externals\vcpkg\vcpkg.exe install --x-feature=sqlite --x-feature=postgresql --x-feature=mysql --x-feature=mariadb --x-feature=sqlserver
 cmake --workflow --preset msvc-all-backends-debug
 ```
 

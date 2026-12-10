@@ -244,7 +244,7 @@ auto insertWideText(soci::session& session, const std::string& sql, const std::w
 
     // SQL Server expects a UTF-16 code-unit count for SQL_WVARCHAR. The SOCI scalar path passes
     // bytes including the terminator, which crosses 4000 at a 2000-unit input. Zero denotes nvarchar(max).
-    const auto columnSize = static_cast<SQLULEN>(utf16.size() > 4000 ? 0 : std::max(std::size_t{1}, utf16.size()));
+    const auto columnSize = static_cast<SQLULEN>(utf16.size() > 4000 ? 0 : (std::max)(std::size_t{1}, utf16.size()));
     soci::statement statement = (session.prepare << sql);
     auto* backend = dynamic_cast<soci::odbc_statement_backend*>(statement.get_backend());
     require(backend != nullptr, "SOCI did not prepare an ODBC statement");

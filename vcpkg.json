@@ -26,6 +26,15 @@
       "dependencies": [
         "libmysql"
       ]
+    },
+    "sqlserver": {
+      "description": "Build the SQL Server backend through ODBC",
+      "dependencies": [
+        {
+          "name": "unixodbc",
+          "platform": "!windows"
+        }
+      ]
     }
   }
 }

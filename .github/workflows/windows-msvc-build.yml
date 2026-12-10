@@ -45,9 +45,13 @@ jobs:
           ctest --test-dir build/quickstart-msvc --output-on-failure
 
   backends-build:
-    name: All four adapters and 16 consumer subsets
+    name: All adapters and consumer subsets / shard ${{ matrix.consumer_shard }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        consumer_shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout
@@ -67,7 +71,17 @@ jobs:
         run: .\externals\vcpkg\bootstrap-vcpkg.bat
 
       - name: Install explicitly selected backend dependencies
-        run: .\externals\vcpkg\vcpkg.exe install --x-feature=sqlite --x-feature=postgresql --x-feature=mysql --x-feature=mariadb
+        run: .\externals\vcpkg\vcpkg.exe install --x-feature=sqlite --x-feature=postgresql --x-feature=mysql --x-feature=mariadb --x-feature=sqlserver
 
-      - name: Build and test all adapters and consumer subsets
-        run: cmake --workflow --preset msvc-all-backends-debug
+      - name: Configure all adapters
+        run: cmake --preset msvc-all-backends-debug
+      - name: Build and test all adapters and consumer shard 1
+        if: matrix.consumer_shard == 1
+        shell: pwsh
+        run: |
+          cmake --build --preset msvc-all-backends-debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --preset msvc-all-backends-debug --label-exclude '^consumer-shard-[234]$' --no-tests=error
+      - name: Run consumer subset shard
+        if: matrix.consumer_shard != 1
+        run: ctest --preset msvc-all-backends-debug --label-regex '^consumer-shard-${{ matrix.consumer_shard }}$' --no-tests=error

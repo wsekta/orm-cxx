@@ -764,7 +764,7 @@ auto renderCreateTable(const db::SqlDialect& dialect, const PhysicalTable& table
         [&dialect](std::string_view name) { return dialect.quoteIdentifier(name); },
         [&dialect](const PhysicalColumn& column, bool primary, std::string_view name)
         {
-            if (!validSqlType(column.sqlType))
+            if (!validSqlType(column.sqlType) && column.sqlType != "NVARCHAR(MAX)")
                 invalid("Invalid frozen SQL column type", db::BackendType::Empty, column.name);
             if (column.autoIncrement)
             {

@@ -385,6 +385,66 @@ public:
     }
 };
 
+using NativeValue = orm::query::QueryValue::Value;
+
+struct NativeStatementStep
+{
+    std::vector<std::vector<std::optional<NativeValue>>> rows;
+    std::size_t count{};
+    std::vector<std::pair<std::string, orm::db::BoundValue>> bindings;
+    bool requestsCount = false;
+    bool executed = false;
+    bool finished = false;
+};
+
+struct NativeStatementScript
+{
+    std::vector<NativeStatementStep> steps;
+    std::size_t nextStep{};
+    bool rejectPreparation = false;
+};
+
+class ScriptedNativeStatement final : public orm::db::BackendStatement
+{
+public:
+    explicit ScriptedNativeStatement(NativeStatementStep& stepInit) : step{stepInit} {}
+
+    auto bind(std::string_view name, const orm::db::BoundValue& value) -> void override
+    {
+        step.bindings.emplace_back(name, value);
+    }
+
+    auto execute() -> void override
+    {
+        step.executed = true;
+    }
+
+    [[nodiscard]] auto fetch() -> bool override
+    {
+        return ++currentRow <= step.rows.size();
+    }
+
+    [[nodiscard]] auto readColumn(std::size_t index, orm::model::ColumnType) -> std::optional<NativeValue> override
+    {
+        return step.rows.at(currentRow - 1).at(index);
+    }
+
+    auto finish() -> void override
+    {
+        step.finished = true;
+    }
+
+    [[nodiscard]] auto affectedRows() -> std::size_t override
+    {
+        step.finished = true;
+        return step.count;
+    }
+
+private:
+    NativeStatementStep& step;
+    std::size_t currentRow{};
+};
+
 class ConfigurableRuntime final : public orm::db::BackendRuntime
 {
 public:
@@ -495,6 +555,23 @@ public:
         delegate.bind(values, name, value);
     }
 
+    [[nodiscard]] auto usesNativeStatements() const noexcept -> bool override
+    {
+        return nativeStatementScript != nullptr;
+    }
+
+    [[nodiscard]] auto prepareNativeStatement(soci::session& session, std::string_view sql, bool countRows) const
+        -> std::unique_ptr<orm::db::BackendStatement> override
+    {
+        if (nativeStatementScript == nullptr || nativeStatementScript->nextStep == nativeStatementScript->steps.size())
+            return orm::db::BackendRuntime::prepareNativeStatement(session, sql, countRows);
+        if (nativeStatementScript->rejectPreparation)
+            throw orm::db::binding::ConversionError{"coverage native preparation failure"};
+        auto& step = nativeStatementScript->steps.at(nativeStatementScript->nextStep++);
+        step.requestsCount = countRows;
+        return std::make_unique<ScriptedNativeStatement>(step);
+    }
+
     auto executeInsertIfAbsent(soci::session& session, orm::db::StatementView statement,
                                const orm::db::InsertIfAbsentSpec& conflict) const -> std::size_t override
     {
@@ -521,6 +598,7 @@ public:
     std::function<void()> beforeTableExistsFailure;
     orm::db::BackendRuntimeLimits limitsValue;
     SessionOwnershipProbe* ownershipProbe = nullptr;
+    NativeStatementScript* nativeStatementScript = nullptr;
 
 private:
     const orm::db::BackendRuntime& delegate;
@@ -940,6 +1018,138 @@ TEST(DatabaseCoverageCompletionTest, disconnectReportsRollbackFailureAfterTransa
     expectDatabaseError([&bundle]() { bundle.connection->disconnect(); }, orm::DatabaseErrorCode::Transaction,
                         "rollback during disconnect");
     EXPECT_FALSE(bundle.connection->isConnected());
+}
+
+TEST(DatabaseCoverageCompletionTest, nativeStatementsExecuteSchemaAndCountedMutations)
+{
+    NativeStatementScript script;
+    script.steps.resize(5);
+    script.steps[2].count = 3;
+    script.steps[3].count = 2;
+    DatabaseBundle bundle;
+    bundle.backend->runtimeStrategy.nativeStatementScript = &script;
+    bundle.connect();
+
+    using Model = models::SomeDataModel;
+    bundle.database->createTable<Model>();
+    bundle.database->insert(Model{1, "one", 1.0});
+    orm::Update<Model> update;
+    update.set(col<&Model::field2>(), "updated").where(col<&Model::field1>() == 1);
+    EXPECT_EQ(bundle.database->update(update), 3U);
+    EXPECT_EQ(bundle.database->remove<Model>(col<&Model::field1>() == 1), 2U);
+    bundle.database->deleteTable<Model>();
+
+    EXPECT_EQ(script.nextStep, script.steps.size());
+    EXPECT_FALSE(script.steps[0].requestsCount);
+    EXPECT_FALSE(script.steps[1].requestsCount);
+    EXPECT_TRUE(script.steps[2].requestsCount);
+    EXPECT_TRUE(script.steps[3].requestsCount);
+    EXPECT_FALSE(script.steps[4].requestsCount);
+    for (const auto& step : script.steps)
+    {
+        EXPECT_TRUE(step.executed);
+        EXPECT_TRUE(step.finished);
+    }
+    ASSERT_EQ(script.steps[1].bindings.size(), 3U);
+    EXPECT_EQ(script.steps[1].bindings[1].first, "field2");
+    EXPECT_EQ(script.steps[1].bindings[1].second.value, NativeValue{std::string{"one"}});
+    EXPECT_EQ(script.steps[2].bindings.size(), 2U);
+    EXPECT_EQ(script.steps[3].bindings.size(), 1U);
+}
+
+TEST(DatabaseCoverageCompletionTest, nativeRowsHydrateModelsProjectionsAndCollections)
+{
+    using collection_models::User;
+    NativeStatementScript script;
+    script.steps.resize(4);
+    script.steps[0].rows = {{std::nullopt}};
+    script.steps[1].rows = {{NativeValue{7}}};
+    script.steps[2].rows = {{NativeValue{1}, NativeValue{std::string{"a user"}}}};
+    script.steps[3].rows = {{NativeValue{1}, NativeValue{2}, NativeValue{std::string{"a role"}}}};
+    DatabaseBundle bundle;
+    bundle.backend->runtimeStrategy.nativeStatementScript = &script;
+    bundle.connect();
+
+    orm::Query<NarrowModel> model;
+    const auto modelRows = bundle.database->select(model);
+    ASSERT_EQ(modelRows.size(), 1U);
+    EXPECT_FALSE(modelRows.front().value.has_value());
+
+    orm::ProjectionQuery<models::ModelWithOneField, ScalarProjection> projection;
+    projection.project(as("value", col<&models::ModelWithOneField::field1>()));
+    const auto projected = bundle.database->select(projection);
+    ASSERT_EQ(projected.size(), 1U);
+    EXPECT_EQ(projected.front().value, 7);
+
+    orm::Query<User> query;
+    query.include<&User::roles>();
+    const auto users = bundle.database->select(query);
+    ASSERT_EQ(users.size(), 1U);
+    ASSERT_EQ(users.front().roles.size(), 1U);
+    EXPECT_EQ(users.front().roles[0].id, 2);
+    EXPECT_EQ(users.front().roles[0].name, "a role");
+    ASSERT_EQ(script.steps[3].bindings.size(), 1U);
+    EXPECT_EQ(script.steps[3].bindings.front().second.value, NativeValue{1});
+    EXPECT_EQ(script.nextStep, script.steps.size());
+    for (const auto& step : script.steps)
+    {
+        EXPECT_FALSE(step.requestsCount);
+        EXPECT_TRUE(step.executed);
+        EXPECT_TRUE(step.finished);
+    }
+}
+
+TEST(DatabaseCoverageCompletionTest, nativeStatementsValidateEndpointsAndCountJunctionLinks)
+{
+    using collection_models::Role;
+    using collection_models::User;
+    NativeStatementScript script;
+    script.steps.resize(3);
+    script.steps[0].rows = {{NativeValue{1LL}}};
+    script.steps[1].rows = {{NativeValue{1LL}}};
+    script.steps[2].count = 1;
+    DatabaseBundle bundle;
+    bundle.backend->runtimeStrategy.nativeStatementScript = &script;
+    bundle.connect();
+
+    EXPECT_EQ(bundle.database->link<&User::roles>(User{1, "a user", {}}, Role{2, "a role", {}}), 1U);
+    EXPECT_EQ(script.nextStep, script.steps.size());
+    EXPECT_FALSE(script.steps[0].requestsCount);
+    EXPECT_FALSE(script.steps[1].requestsCount);
+    EXPECT_TRUE(script.steps[2].requestsCount);
+    ASSERT_EQ(script.steps[0].bindings.size(), 1U);
+    ASSERT_EQ(script.steps[1].bindings.size(), 1U);
+    EXPECT_EQ(script.steps[0].bindings.front().second.value, NativeValue{1});
+    EXPECT_EQ(script.steps[1].bindings.front().second.value, NativeValue{2});
+    EXPECT_EQ(script.steps[2].bindings.size(), 2U);
+}
+
+TEST(DatabaseCoverageCompletionTest, nativeStatementGuardsRejectInvalidResultsAndBindings)
+{
+    NativeStatementScript script;
+    script.steps.resize(1);
+    script.steps[0].rows = {
+        {NativeValue{orm::Date{std::chrono::year{2026}, std::chrono::December, std::chrono::day{10}}}}};
+    DatabaseBundle bundle;
+    auto& runtime = bundle.backend->runtimeStrategy;
+    runtime.nativeStatementScript = &script;
+    bundle.connect();
+
+    script.rejectPreparation = true;
+    expectDatabaseError([&] { bundle.database->createTable<models::ModelWithOneField>(); },
+                        orm::DatabaseErrorCode::Conversion, "create table");
+
+    script.rejectPreparation = false;
+    orm::Query<models::ModelWithOneField> query;
+    expectDatabaseError([&] { (void)bundle.database->select(query); }, orm::DatabaseErrorCode::Conversion, "select");
+
+    soci::session session;
+    orm::db::binding::StatementBindings bindings;
+    const orm::db::BoundValue textUuid{.logicalType = orm::model::ColumnType::Uuid,
+                                       .value = std::nullopt,
+                                       .uuidStorage = orm::model::UuidStorage::Text36};
+    EXPECT_THROW(bindings.add(session, runtime, "text_uuid", textUuid), orm::db::binding::ConversionError);
+    EXPECT_THROW((void)bindings.prepareNative(session, runtime, "SELECT 1"), std::logic_error);
 }
 
 TEST(DatabaseCoverageCompletionTest, mutationTranslatesConversionAndAffectedRowFailures)
@@ -1757,5 +1967,16 @@ TEST(DatabaseCoverageCompletionTest, oversizedCompositeKeysAreRejectedWithoutWra
     expectDatabaseError([&] { context.createTable<OverflowKey>(); }, orm::DatabaseErrorCode::UnsupportedFeature,
                         "create table");
     expectDatabaseError([&] { context.createRelationTables<LargeKeyOwner>(); },
+                        orm::DatabaseErrorCode::UnsupportedFeature, "create relation tables");
+}
+
+TEST(DatabaseCoverageCompletionTest, junctionKeyCannotExceedTheBackendColumnLimit)
+{
+    DatabaseBundle bundle;
+    bundle.backend->capabilitiesValue.schema.boundedStringKeys = true;
+    bundle.backend->runtimeStrategy.overrideLimits = true;
+    bundle.backend->runtimeStrategy.limitsValue.maxIndexColumns = 1;
+    bundle.connect();
+    expectDatabaseError([&] { bundle.database->createRelationTables<collection_models::User>(); },
                         orm::DatabaseErrorCode::UnsupportedFeature, "create relation tables");
 }

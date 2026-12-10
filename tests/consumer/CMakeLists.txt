@@ -39,7 +39,7 @@ else()
     target_compile_options(orm-cxx-consumer PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-foreach(backend SQLITE POSTGRESQL MYSQL MARIADB)
+foreach(backend SQLITE POSTGRESQL MYSQL MARIADB SQLSERVER)
     set(ORM_CXX_EXPECT_${backend} ${ORM_CXX_ENABLE_${backend}_BACKEND})
 endforeach()
 enable_testing()

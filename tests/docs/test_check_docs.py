@@ -200,9 +200,8 @@ class DocumentationChecks(unittest.TestCase):
         # Exercise the same staged Markdown and real Doxygen parser as publishing.
         self.write("modules/test.cppm", 'export module test;\nnamespace orm {\nexport {\n'
                    'class Value { public: int get() const; };\n}\n}\n')
-        for name in ("SqliteBackendDeclarations", "PostgresqlBackendDeclarations",
-                     "MysqlBackendDeclarations", "MariadbBackendDeclarations",
-                     "BuildConfig", "BackendRelations"):
+        backend_templates = tuple(f"{name}BackendDeclarations" for name in docs.BACKEND_NAMES)
+        for name in (*backend_templates, "BuildConfig", "BackendRelations"):
             self.write(f"cmake/{name}.cppm.in", "")
         self.write("docs/guide.md", "# Guide\n")
         self.write("docs/main.md", '# Home\n\nSee [Backend extension\ncontract](guide.md).\n\n'

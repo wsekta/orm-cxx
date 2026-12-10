@@ -1,0 +1,61 @@
+export namespace orm::db::sqlserver
+{
+class SqlServerDialect final : public SqlDialect
+{
+public:
+    [[nodiscard]] auto quoteIdentifier(std::string_view identifier) const -> std::string override;
+    [[nodiscard]] auto bindMarker(std::string_view logicalName) const -> std::string override;
+    [[nodiscard]] auto toSqlType(model::ColumnType type,
+                                 std::optional<std::size_t> maxStringLength = std::nullopt) const
+        -> std::string override;
+    [[nodiscard]] auto renderStringLengthConstraint(std::string_view columnName,
+                                                    std::optional<std::size_t> maxStringLength) const
+        -> std::string override;
+    [[nodiscard]] auto renderCreateTablePrefix(std::string_view tableName, bool ifNotExists) const
+        -> std::string override;
+    [[nodiscard]] auto renderDropTable(std::string_view tableName, bool ifExists) const -> std::string override;
+    [[nodiscard]] auto renderAutoIncrementPrimaryKey(std::string_view columnName) const -> std::string override;
+    [[nodiscard]] auto supportsPagination(const PaginationSpec& pagination) const noexcept -> bool override;
+    [[nodiscard]] auto renderSelectPrefix(const PaginationSpec& pagination) const -> std::string override;
+    [[nodiscard]] auto renderPagination(const PaginationSpec& pagination) const -> std::string override;
+    [[nodiscard]] auto renderInsertIfAbsent(const InsertIfAbsentSpec& insert) const -> std::string override;
+    [[nodiscard]] auto renderAggregate(std::string_view function, std::string_view operand,
+                                       std::optional<model::ColumnType> operandType, bool projection) const
+        -> std::string override;
+    [[nodiscard]] auto indexColumnBytes(model::ColumnType type, std::size_t defaultBytes) const noexcept
+        -> std::size_t override;
+    [[nodiscard]] auto supportsJunctionEndpoints(std::string_view owner, std::string_view target) const noexcept
+        -> bool override;
+    [[nodiscard]] auto requiresCanonicalCollectionKeys() const noexcept -> bool override;
+};
+
+class SqlServerBackend final : public BackendProvider
+{
+public:
+    SqlServerBackend();
+    SqlServerBackend(const SqlServerBackend&) = delete;
+    auto operator=(const SqlServerBackend&) -> SqlServerBackend& = delete;
+
+    [[nodiscard]] auto type() const noexcept -> BackendType override;
+    [[nodiscard]] auto capabilities() const noexcept -> const BackendCapabilities& override;
+    [[nodiscard]] auto dialect() const noexcept -> const SqlDialect& override;
+    [[nodiscard]] auto runtime() const noexcept -> const BackendRuntime& override;
+    [[nodiscard]] auto commandGenerator() const noexcept -> const CommandGenerator& override;
+
+private:
+    BackendCapabilities capabilities_;
+    SqlServerDialect dialect_;
+    DefaultCommandGenerator commandGenerator_;
+};
+} // namespace orm::db::sqlserver
+
+namespace orm::db::sqlserver
+{
+class SqlServerTypeTranslator final : public TypeTranslator
+{
+public:
+    [[nodiscard]] auto toSqlType(model::ColumnType type,
+                                 std::optional<std::size_t> maxStringLength = std::nullopt) const
+        -> std::string override;
+};
+} // namespace orm::db::sqlserver

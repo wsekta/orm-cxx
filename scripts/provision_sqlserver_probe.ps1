@@ -96,4 +96,5 @@ try {
     "ORM_CXX_SQLSERVER_DATABASE=$database"
     'ORM_CXX_SQLSERVER_USER=sa'
     "ORM_CXX_SQLSERVER_PASSWORD=$password"
+    'ORM_CXX_SQLSERVER_TRUST_SERVER_CERTIFICATE=1'
 ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8

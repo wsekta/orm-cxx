@@ -77,6 +77,9 @@ endif()
 if(NOT ORM_CXX_ENABLE_MARIADB_BACKEND)
     orm_cxx_expect_compile_failure(disabled-mariadb-backend DisabledMariadbBackend.cpp "MariadbBackend")
 endif()
+if(NOT ORM_CXX_ENABLE_SQLSERVER_BACKEND)
+    orm_cxx_expect_compile_failure(disabled-sqlserver-backend DisabledSqlServerBackend.cpp "SqlServerBackend")
+endif()
 
 orm_cxx_expect_compile_failure(
     reflection-too-many-fields ReflectionTooManyFields.cpp

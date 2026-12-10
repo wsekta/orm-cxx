@@ -26,6 +26,8 @@ vcpkg_check_features(
     ORM_CXX_ENABLE_MYSQL_BACKEND
     mariadb
     ORM_CXX_ENABLE_MARIADB_BACKEND
+    sqlserver
+    ORM_CXX_ENABLE_SQLSERVER_BACKEND
 )
 
 vcpkg_cmake_configure(

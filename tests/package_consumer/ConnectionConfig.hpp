@@ -108,4 +108,21 @@ inline auto mariadbConfigFromEnvironment() -> orm::MariadbConfig
 {
     return serverConfigFromEnvironment<orm::MariadbConfig>("ORM_CXX_MARIADB_TEST_");
 }
+inline auto sqlServerConfigFromEnvironment() -> orm::SqlServerConfig
+{
+    constexpr auto prefix = "ORM_CXX_SQLSERVER_";
+    orm::SqlServerConfig result{};
+    result.host = connectionEnvironment(prefix, "HOST").value_or("");
+    result.database = connectionEnvironment(prefix, "DATABASE").value_or("");
+    result.user = connectionEnvironment(prefix, "USER").value_or("");
+    result.password = connectionEnvironment(prefix, "PASSWORD").value_or("");
+    if (const auto port = connectionNumber(prefix, "PORT"))
+    {
+        if (*port == 0 || *port > (std::numeric_limits<std::uint16_t>::max)())
+            throw std::invalid_argument{"Invalid SQL Server test port"};
+        result.port = static_cast<std::uint16_t>(*port);
+    }
+    result.trustServerCertificate = connectionEnvironment(prefix, "TRUST_SERVER_CERTIFICATE") == "1";
+    return result;
+}
 }

@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.prepare.outputs.version }}
+      backends: ${{ steps.profiles.outputs.backends }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -30,6 +31,10 @@ jobs:
         run: |
           python -m pip install -r tools/requirements-packaging.txt
           python -m unittest discover -s tests/packaging -v
+      - name: Generate the backend matrix
+        id: profiles
+        run: |
+          python -c 'import json; from scripts.backend_profiles import PROFILES; print("backends=" + json.dumps(PROFILES))' >> "$GITHUB_OUTPUT"
       - name: Check release submission configuration
         if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
         env:
@@ -59,7 +64,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025-vs2026]
         manager: [conan, vcpkg]
-        backends: [core, sqlite, postgresql, mysql, mariadb, sqlite+postgresql, sqlite+mysql, sqlite+mariadb, postgresql+mysql, postgresql+mariadb, mysql+mariadb, sqlite+postgresql+mysql, sqlite+postgresql+mariadb, sqlite+mysql+mariadb, postgresql+mysql+mariadb, sqlite+postgresql+mysql+mariadb]
+        backends: ${{ fromJSON(needs.prepare.outputs.backends) }}
         triplet: [default]
         include:
           - os: windows-2025-vs2026
@@ -69,6 +74,10 @@ jobs:
           - os: windows-2025-vs2026
             manager: vcpkg
             backends: sqlite+postgresql+mysql+mariadb
+            triplet: x64-windows
+          - os: windows-2025-vs2026
+            manager: vcpkg
+            backends: sqlite+postgresql+mysql+mariadb+sqlserver
             triplet: x64-windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -158,6 +167,17 @@ jobs:
           ORM_CXX_MARIADB_TEST_USER=root
           ORM_CXX_MARIADB_TEST_PASSWORD=orm_cxx
           EOF
+      - name: Start SQL Server for installed consumers on Linux
+        if: runner.os == 'Linux' && contains(matrix.backends, 'sqlserver')
+        shell: bash
+        run: |
+          sudo apt-get install --no-install-recommends --yes autoconf autoconf-archive automake libltdl-dev libtool unixodbc-dev
+          bash scripts/install_sqlserver_driver.sh
+          bash scripts/provision_sqlserver_probe.sh
+      - name: Start SQL Server for installed consumers on Windows
+        if: runner.os == 'Windows' && (matrix.backends == 'sqlserver' || (matrix.triplet == 'x64-windows' && contains(matrix.backends, 'sqlserver')))
+        shell: powershell
+        run: ./scripts/provision_sqlserver_probe.ps1
       - name: Build package and run installed consumer
         run: python scripts/check_packages.py --manager ${{ matrix.manager }} --backends ${{ matrix.backends }} ${{ matrix.triplet != 'default' && format('--triplet {0}', matrix.triplet) || '' }}
       - name: Preserve failure logs

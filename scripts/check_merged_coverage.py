@@ -9,6 +9,7 @@ import sys
 
 
 SOURCE_MARKER = re.compile(r"(?:^|/)(include/orm-cxx/|modules/|src/)")
+EXPERIMENTAL_SQLSERVER_SOURCES = "src/database/sqlserver/"
 
 
 def project_path(raw_path: str, source_root: Path) -> str:
@@ -77,15 +78,22 @@ def write_report(path: Path, report: dict[str, dict[int, int]]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, nargs="+", help="LCOV reports from independent backend profiles")
+    parser.add_argument("--sqlserver-report", type=Path, help="SQL Server LCOV report supplying shared source coverage")
     parser.add_argument("--source-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()
 
     try:
         source_root = arguments.source_root.resolve()
-        merged = merge_reports(
-            [read_report(report, source_root) for report in arguments.reports]
-        )
+        reports = [read_report(report, source_root) for report in arguments.reports]
+        if arguments.sqlserver_report:
+            sqlserver_report = read_report(arguments.sqlserver_report, source_root)
+            shared_sources = {source: lines for source, lines in sqlserver_report.items()
+                              if not source.startswith(EXPERIMENTAL_SQLSERVER_SOURCES)}
+            if not shared_sources:
+                raise ValueError(f"SQL Server coverage report has no shared sources: {arguments.sqlserver_report}")
+            reports.append(shared_sources)
+        merged = merge_reports(reports)
         write_report(arguments.output, merged)
     except (OSError, UnicodeError, ValueError) as error:
         print(f"Coverage check failed: {error}", file=sys.stderr)

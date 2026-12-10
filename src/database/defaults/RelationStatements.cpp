@@ -392,8 +392,34 @@ auto collectionSelectStatement(const SqlDialect& dialect, model::ModelView owner
     std::vector<std::string> selectedOwnerFields;
     constexpr std::string_view targetAlias = "orm_relation_target";
     constexpr std::string_view junctionAlias = "orm_relation_junction";
+    constexpr std::string_view ownerAlias = "orm_relation_owner";
     const auto quotedTargetAlias = dialect.quoteIdentifier(targetAlias);
     const auto quotedJunctionAlias = dialect.quoteIdentifier(junctionAlias);
+
+    auto selectOwnerFields = [&](bool alreadyCanonical) -> std::string
+    {
+        const bool lookupOwner = !alreadyCanonical && dialect.requiresCanonicalCollectionKeys() &&
+                                 std::ranges::any_of(ownerPrimaryKey, [](const auto* column)
+                                                     { return column->type == model::ColumnType::String; });
+        std::vector<std::string> joinPredicates;
+        for (std::size_t i = 0; i < ownerPrimaryKey.size(); ++i)
+        {
+            const auto* column = ownerPrimaryKey[i];
+            auto& expression = ownerExpressions[i];
+            if (lookupOwner)
+            {
+                auto key = aliases::qualifiedIdentifier(dialect, ownerAlias, column->name);
+                joinPredicates.push_back(std::format("{} = {}", key, expression));
+                expression = std::move(key);
+            }
+            selectedOwnerFields.push_back(
+                std::format("{} AS {}", expression, dialect.quoteIdentifier(binding::relationOwnerAlias(*column))));
+        }
+        if (!lookupOwner)
+            return {};
+        return std::format(" JOIN {} AS {} ON {}", dialect.quoteIdentifier(owner->tableName),
+                           dialect.quoteIdentifier(ownerAlias), join(joinPredicates, " AND "));
+    };
 
     const auto selectedFields = [&]() -> std::string
     {
@@ -426,16 +452,14 @@ auto collectionSelectStatement(const SqlDialect& dialect, model::ModelView owner
                 joinedValues ?
                     aliases::joinedRelationColumn(mappedRelation.columnName, ownerColumn->name) :
                     aliases::unjoinedRelationColumn(target->tableName, mappedRelation.columnName, ownerColumn->name);
-            const auto expression = aliases::qualifiedIdentifier(dialect, targetAlias, mappedAlias);
-            ownerExpressions.push_back(expression);
-            selectedOwnerFields.push_back(std::format(
-                "{} AS {}", expression, dialect.quoteIdentifier(binding::relationOwnerAlias(*ownerColumn))));
+            ownerExpressions.push_back(aliases::qualifiedIdentifier(dialect, targetAlias, mappedAlias));
         }
 
+        const auto ownerJoin = selectOwnerFields(joinedValues);
         const auto where =
             renderOwnerKeyFilter(dialect, statement, ownerExpressions, ownerKeys, ownerPrimaryKey, backend);
-        statement.sql = std::format("SELECT {} FROM ({}) AS {} WHERE {};", selectedFields(), targetSelectSql,
-                                    quotedTargetAlias, where);
+        statement.sql = std::format("SELECT {} FROM ({}) AS {}{} WHERE {};", selectedFields(), targetSelectSql,
+                                    quotedTargetAlias, ownerJoin, where);
 
         return statement;
     }
@@ -456,12 +480,7 @@ auto collectionSelectStatement(const SqlDialect& dialect, model::ModelView owner
     std::vector<std::string> joinPredicates;
 
     for (std::size_t i = 0; i < ownerPrimaryKey.size(); ++i)
-    {
-        const auto expression = aliases::qualifiedIdentifier(dialect, junctionAlias, junction.ownerColumns[i]);
-        ownerExpressions.push_back(expression);
-        selectedOwnerFields.push_back(std::format(
-            "{} AS {}", expression, dialect.quoteIdentifier(binding::relationOwnerAlias(*ownerPrimaryKey[i]))));
-    }
+        ownerExpressions.push_back(aliases::qualifiedIdentifier(dialect, junctionAlias, junction.ownerColumns[i]));
 
     for (std::size_t i = 0; i < targetPrimaryKey.size(); ++i)
     {
@@ -471,10 +490,11 @@ auto collectionSelectStatement(const SqlDialect& dialect, model::ModelView owner
                         aliases::qualifiedIdentifier(dialect, junctionAlias, junction.targetColumns[i])));
     }
 
+    const auto ownerJoin = selectOwnerFields(false);
     const auto where = renderOwnerKeyFilter(dialect, statement, ownerExpressions, ownerKeys, ownerPrimaryKey, backend);
-    statement.sql = std::format("SELECT {} FROM {} AS {} JOIN ({}) AS {} ON {} WHERE {};", selectedFields(),
+    statement.sql = std::format("SELECT {} FROM {} AS {} JOIN ({}) AS {} ON {}{} WHERE {};", selectedFields(),
                                 dialect.quoteIdentifier(junction.tableName), quotedJunctionAlias, targetSelectSql,
-                                quotedTargetAlias, join(joinPredicates, " AND "), where);
+                                quotedTargetAlias, join(joinPredicates, " AND "), ownerJoin, where);
 
     return statement;
 }

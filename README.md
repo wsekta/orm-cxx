@@ -22,7 +22,7 @@ The goal of the ORM C++ is to provide a decent Object-Relational Mapping library
 
 🆕 Compile-time model reflection implemented with standard C++20<br>
 ✅ 100% test coverage with unit tests and integration tests<br>
-🗂️ SQLite, PostgreSQL, MySQL and MariaDB support, backed by a shared [portability contract](docs/backend-portability.md)<br>
+🗂️ SQLite, PostgreSQL, MySQL, MariaDB and SQL Server adapters with a shared [portability contract](docs/backend-portability.md)<br>
 ⚙️ Support for multiple compilers<br>
 ✅ Native C++20 modules with no project-defined macros<br>
 🚀 As low as possible runtime overhead<br>
@@ -65,7 +65,7 @@ int main()
 ```
 
 With SQLite enabled, this prints `1 Ada`. The model and query API is shared by
-all four adapters; see [Backends](docs/backends.md) for build options and typed configurations.
+all adapters. See [Backends](docs/backends.md) for build options and typed configurations.
 For existing applications, the [package guide](docs/packaging.md) covers vcpkg
 and Conan. Central catalog installation requires acceptance of the package
 submissions.
@@ -86,10 +86,11 @@ submissions.
 | PostgreSQL | `ORM_CXX_ENABLE_POSTGRESQL_BACKEND=ON` | `PostgresConfig` |
 | MySQL | `ORM_CXX_ENABLE_MYSQL_BACKEND=ON` | `MysqlConfig` |
 | MariaDB | `ORM_CXX_ENABLE_MARIADB_BACKEND=ON` | `MariadbConfig` |
+| SQL Server | `ORM_CXX_ENABLE_SQLSERVER_BACKEND=ON` | `SqlServerConfig` |
 
 All options default to `OFF`. Construct `Database{config}` with owned typed
-fields; omitted fields preserve native client defaults. See [Backends](docs/backends.md)
-for client dependencies, authentication, TLS and live-test setup.
+fields. See [Backends](docs/backends.md) for client dependencies, authentication,
+TLS and live-test setup.
 
 ## Features and integration
 
@@ -138,6 +139,7 @@ profiles, documentation checks and the complete CI-to-local command matrix.
 - SQLite development libraries (when `ORM_CXX_ENABLE_SQLITE_BACKEND=ON`)
 - PostgreSQL `libpq` development libraries (when `ORM_CXX_ENABLE_POSTGRESQL_BACKEND=ON`)
 - Oracle MySQL C client (when `ORM_CXX_ENABLE_MYSQL_BACKEND=ON` or `ORM_CXX_ENABLE_MARIADB_BACKEND=ON`)
+- ODBC driver manager and Microsoft ODBC Driver 18 for SQL Server (when `ORM_CXX_ENABLE_SQLSERVER_BACKEND=ON`)
 
 ## ✨ Contributing
 

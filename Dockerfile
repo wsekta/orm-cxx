@@ -4,11 +4,13 @@ FROM gcc:15-trixie AS gcc-dev
 
 COPY scripts/install_mysql_client_debian.sh /tmp/install_mysql_client_debian.sh
 RUN sh /tmp/install_mysql_client_debian.sh
+COPY scripts/install_sqlserver_driver.sh /tmp/install_sqlserver_driver.sh
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        ca-certificates libsqlite3-dev libpq-dev libtirpc-dev libncurses-dev postgresql-client \
+        ca-certificates curl libsqlite3-dev libpq-dev libtirpc-dev libncurses-dev unixodbc-dev postgresql-client \
         python3 python3-venv pkg-config bison flex perl sqlite3 \
+    && bash /tmp/install_sqlserver_driver.sh \
     && python3 -m venv /opt/orm-cxx-tools \
     && /opt/orm-cxx-tools/bin/pip install --no-cache-dir cmake==3.31.6 ninja==1.13.0 \
     && ln -sf /usr/local/bin/gcc /usr/local/bin/gcc-15 \
@@ -25,10 +27,12 @@ CMD ["sleep", "infinity"]
 FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04 AS dev
 
 ARG DEBIAN_FRONTEND=noninteractive
+COPY scripts/install_sqlserver_driver.sh /tmp/install_sqlserver_driver.sh
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         ca-certificates \
+        curl \
         bison \
         flex \
         clang-18 \
@@ -43,6 +47,7 @@ RUN apt-get update \
         libc++-18-dev \
         libc++abi-18-dev \
         libsqlite3-dev \
+        unixodbc-dev \
         libpq-dev \
         libmysqlclient-dev \
         libtirpc-dev \
@@ -56,6 +61,7 @@ RUN apt-get update \
         python3-venv \
         postgresql-client \
         sqlite3 \
+    && bash /tmp/install_sqlserver_driver.sh \
     && ln -sf /usr/bin/clang-18 /usr/local/bin/clang \
     && ln -sf /usr/bin/clang++-18 /usr/local/bin/clang++ \
     && ln -sf /usr/bin/clang-format-18 /usr/local/bin/clang-format \

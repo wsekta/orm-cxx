@@ -2,7 +2,11 @@ cmake_minimum_required(VERSION 3.31)
 
 project(orm-cxx-package-consumer LANGUAGES CXX)
 
-find_package(orm-cxx CONFIG REQUIRED)
+if(ORM_CXX_EXPECT_SQLSERVER)
+    find_package(orm-cxx CONFIG REQUIRED COMPONENTS sqlserver)
+else()
+    find_package(orm-cxx CONFIG REQUIRED)
+endif()
 
 add_executable(
     orm-cxx-package-consumer main.cpp ValueTypesImport.cpp ../prototypes/uuid-adapter/Consumer.cpp
@@ -31,7 +35,7 @@ else()
 endif()
 
 # CI supplies expectations independently of the package's generated configuration.
-foreach(backend SQLITE POSTGRESQL MYSQL MARIADB)
+foreach(backend SQLITE POSTGRESQL MYSQL MARIADB SQLSERVER)
     string(TOLOWER "${backend}" backend_lower)
     set(orm_cxx_expected_${backend_lower} std::nullopt)
     if(DEFINED ORM_CXX_EXPECT_${backend})

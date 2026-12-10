@@ -1,7 +1,7 @@
 {
   "name": "orm-cxx",
   "version": "0.6.0",
-  "description": "A C++20 modules ORM with compile-time reflection and independent SQLite, PostgreSQL, MySQL, and MariaDB backends",
+  "description": "A C++20 modules ORM with compile-time reflection and independent SQLite, PostgreSQL, MySQL, MariaDB, and SQL Server backends",
   "homepage": "https://github.com/wsekta/orm-cxx",
   "license": "MIT",
   "dependencies": [
@@ -66,6 +66,16 @@
           "features": [
             "mysql"
           ]
+        }
+      ]
+    },
+    "sqlserver": {
+      "description": "Build the SQL Server backend through the SOCI ODBC transport",
+      "dependencies": [
+        {
+          "name": "soci",
+          "default-features": false,
+          "features": ["odbc"]
         }
       ]
     }

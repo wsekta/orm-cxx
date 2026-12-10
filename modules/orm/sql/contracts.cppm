@@ -4,6 +4,7 @@ module;
 #include <chrono>
 #include <compare>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -186,6 +187,7 @@ export
     {
         std::optional<std::size_t> maxBindParameters{};
         std::optional<std::size_t> maxIndexBytes{};
+        std::optional<std::size_t> maxIndexColumns{};
         std::optional<UtcTimestamp> minUtcTimestamp{};
         std::optional<UtcTimestamp> maxUtcTimestamp{};
 
@@ -289,6 +291,22 @@ namespace orm::db
 export
 {
 
+    /** A prepared statement whose backend supplies binding, results and affected rows. */
+    class BackendStatement
+    {
+    public:
+        virtual ~BackendStatement() = default;
+        virtual auto bind(std::string_view name, const BoundValue& value) -> void = 0;
+        virtual auto execute() -> void = 0;
+        [[nodiscard]] virtual auto fetch() -> bool = 0;
+        /** Read the current row strictly in ascending, zero-based column order. */
+        [[nodiscard]] virtual auto readColumn(std::size_t index,
+                                              model::ColumnType type) -> std::optional<query::QueryValue::Value> = 0;
+        /** Discard remaining results and propagate delayed driver errors. */
+        virtual auto finish() -> void = 0;
+        [[nodiscard]] virtual auto affectedRows() -> std::size_t = 0;
+    };
+
     class BackendRuntime
     {
     public:
@@ -345,6 +363,16 @@ export
             return false;
         }
         virtual auto bind(soci::values& values, std::string_view name, const BoundValue& value) const -> void = 0;
+        /** Opts into backend-managed statements where SOCI's normal exchange is insufficient. */
+        [[nodiscard]] virtual auto usesNativeStatements() const noexcept -> bool
+        {
+            return false;
+        }
+        [[nodiscard]] virtual auto prepareNativeStatement(soci::session&, std::string_view,
+                                                          bool) const -> std::unique_ptr<BackendStatement>
+        {
+            return {};
+        }
         /** Tests the backend's prepared parameter names, without interpreting raw SQL in the ORM. */
         [[nodiscard]] virtual auto hasStatementParameter(soci::statement&, std::string_view) const -> bool
         {
@@ -417,12 +445,43 @@ export
         }
         [[nodiscard]] virtual auto renderDropTable(std::string_view tableName, bool ifExists) const -> std::string = 0;
         [[nodiscard]] virtual auto renderAutoIncrementPrimaryKey(std::string_view columnName) const -> std::string = 0;
+        [[nodiscard]] virtual auto supportsPagination(const PaginationSpec&) const noexcept -> bool
+        {
+            return true;
+        }
+        [[nodiscard]] virtual auto renderSelectPrefix(const PaginationSpec&) const -> std::string
+        {
+            return {};
+        }
         [[nodiscard]] virtual auto renderPagination(const PaginationSpec& pagination) const -> std::string = 0;
         [[nodiscard]] virtual auto renderInsertIfAbsent(const InsertIfAbsentSpec& insert) const -> std::string = 0;
+        [[nodiscard]] virtual auto renderAggregate(std::string_view function, std::string_view operand,
+                                                   std::optional<model::ColumnType>,
+                                                   bool projection) const -> std::string
+        {
+            auto expression = std::string{function} + "(" + std::string{operand} + ")";
+            if (projection)
+                return renderAggregateResult(expression, function == "SUM" || function == "AVG");
+            return expression;
+        }
         [[nodiscard]] virtual auto renderAggregateResult(std::string_view expression,
                                                          bool /*preserveExactNumeric*/) const -> std::string
         {
             return std::string{expression};
+        }
+        [[nodiscard]] virtual auto indexColumnBytes(model::ColumnType,
+                                                    std::size_t defaultBytes) const noexcept -> std::size_t
+        {
+            return defaultBytes;
+        }
+        [[nodiscard]] virtual auto supportsJunctionEndpoints(std::string_view, std::string_view) const noexcept -> bool
+        {
+            return true;
+        }
+        // Some collations can match a foreign key whose spelling differs from its referenced text key.
+        [[nodiscard]] virtual auto requiresCanonicalCollectionKeys() const noexcept -> bool
+        {
+            return false;
         }
     };
 }

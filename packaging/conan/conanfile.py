@@ -17,7 +17,7 @@ class OrmCxxConan(ConanFile):
     license = "MIT"
     homepage = "https://github.com/wsekta/orm-cxx"
     url = "https://github.com/conan-io/conan-center-index"
-    topics = ("orm", "database", "sqlite", "postgresql", "mysql", "mariadb", "reflection")
+    topics = ("orm", "database", "sqlite", "postgresql", "mysql", "mariadb", "sqlserver", "reflection")
     package_type = "static-library"
     settings = "os", "arch", "compiler", "build_type"
     options = {
@@ -26,6 +26,7 @@ class OrmCxxConan(ConanFile):
         "with_postgresql": [True, False],
         "with_mysql": [True, False],
         "with_mariadb": [True, False],
+        "with_sqlserver": [True, False],
     }
     default_options = {
         "fPIC": True,
@@ -33,6 +34,7 @@ class OrmCxxConan(ConanFile):
         "with_postgresql": False,
         "with_mysql": False,
         "with_mariadb": False,
+        "with_sqlserver": False,
     }
 
     def config_options(self):
@@ -51,6 +53,7 @@ class OrmCxxConan(ConanFile):
                 "with_sqlite3": bool(self.options.with_sqlite3),
                 "with_postgresql": bool(self.options.with_postgresql),
                 "with_mysql": bool(self.options.with_mysql or self.options.with_mariadb),
+                "with_odbc": bool(self.options.with_sqlserver),
             },
         )
         if self.options.with_sqlite3:
@@ -77,6 +80,8 @@ class OrmCxxConan(ConanFile):
 
         if (self.options.with_mysql or self.options.with_mariadb) and not soci_options.get_safe("with_mysql"):
             raise ConanInvalidConfiguration("MySQL and MariaDB require soci:with_mysql=True")
+        if self.options.with_sqlserver and not soci_options.get_safe("with_odbc"):
+            raise ConanInvalidConfiguration("SQL Server requires soci:with_odbc=True")
 
     def source(self):
         get(self, **self.conan_data["sources"][self.version], strip_root=True)
@@ -94,6 +99,7 @@ class OrmCxxConan(ConanFile):
         tc.variables["ORM_CXX_ENABLE_POSTGRESQL_BACKEND"] = self.options.with_postgresql
         tc.variables["ORM_CXX_ENABLE_MYSQL_BACKEND"] = self.options.with_mysql
         tc.variables["ORM_CXX_ENABLE_MARIADB_BACKEND"] = self.options.with_mariadb
+        tc.variables["ORM_CXX_ENABLE_SQLSERVER_BACKEND"] = self.options.with_sqlserver
         tc.generate()
 
     def build(self):
@@ -140,3 +146,5 @@ class OrmCxxConan(ConanFile):
             core.requires.append("soci::soci_postgresql")
         if self.options.with_mysql or self.options.with_mariadb:
             core.requires.append("soci::soci_mysql")
+        if self.options.with_sqlserver:
+            core.requires.append("soci::soci_odbc")

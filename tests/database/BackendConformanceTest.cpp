@@ -1488,4 +1488,4 @@ TEST_P(BackendConformanceTest, collectionPredicatesKeepOuterOwnerWhenRelatedAlia
     EXPECT_TRUE(ownerIds(col<&Owner::id>() > 0).empty());
 }
 
-INSTANTIATE_TEST_SUITE_P(DatabaseTest, BackendConformanceTest, conformanceBackendTestConfigs, backendTestName);
+INSTANTIATE_TEST_SUITE_P(DatabaseTest, BackendConformanceTest, allBackendTestConfigs, backendTestName);

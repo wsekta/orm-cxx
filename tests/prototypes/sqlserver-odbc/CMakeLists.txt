@@ -47,7 +47,9 @@ endif()
 
 add_executable(orm_cxx_sqlserver_odbc_probe Probe.cpp)
 target_compile_features(orm_cxx_sqlserver_odbc_probe PRIVATE cxx_std_20)
-target_compile_definitions(orm_cxx_sqlserver_odbc_probe PRIVATE NOMINMAX)
+if(WIN32)
+    set(probe_odbc_target odbc32)
+endif()
 target_link_libraries(orm_cxx_sqlserver_odbc_probe PRIVATE ${soci_odbc_target} ${probe_odbc_target})
 
 enable_testing()

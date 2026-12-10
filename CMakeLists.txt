@@ -46,7 +46,7 @@ include(OrmCxxProjectSettings)
 
 orm_cxx_define_options()
 
-foreach(backend POSTGRESQL MYSQL MARIADB)
+foreach(backend POSTGRESQL MYSQL MARIADB SQLSERVER)
     if(ORM_CXX_ENABLE_${backend}_INTEGRATION_TESTS AND NOT ORM_CXX_ENABLE_${backend}_BACKEND)
         message(FATAL_ERROR "ORM_CXX_ENABLE_${backend}_INTEGRATION_TESTS requires its backend to be enabled.")
     endif()

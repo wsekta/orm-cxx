@@ -70,6 +70,7 @@ export
         Odbc [[maybe_unused]] = 6,
         Empty = 7,
         Mariadb = 8,
+        SqlServer = 9,
     };
 }
 } // namespace orm::db

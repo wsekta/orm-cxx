@@ -60,6 +60,7 @@ CommandGeneratorFactory::CommandGeneratorFactory()
     registerBuiltinBackend<config::postgresqlBackendEnabled, postgresql::PostgresqlBackend>(*this);
     registerBuiltinBackend<config::mysqlBackendEnabled, mysql::MysqlBackend>(*this);
     registerBuiltinBackend<config::mariadbBackendEnabled, mariadb::MariadbBackend>(*this);
+    registerBuiltinBackend<config::sqlserverBackendEnabled, sqlserver::SqlServerBackend>(*this);
 }
 
 CommandGeneratorFactory::CommandGeneratorFactory(std::vector<std::unique_ptr<BackendProvider>> providers)

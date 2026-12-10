@@ -114,6 +114,8 @@ if(ORM_CXX_ENABLE_SQLITE_BACKEND
         database/QueryLanguageTest.cpp
         database/BaseOperationsTest.cpp
     )
+elseif(ORM_CXX_ENABLE_SQLSERVER_BACKEND AND ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS)
+    list(APPEND ORM_CXX_TEST_SOURCES database/BackendConformanceTest.cpp)
 endif()
 
 if(ORM_CXX_ENABLE_SQLITE_BACKEND)
@@ -144,6 +146,13 @@ foreach(backend Mysql Mariadb)
         )
     endif()
 endforeach()
+
+if(ORM_CXX_ENABLE_SQLSERVER_BACKEND)
+    list(APPEND ORM_CXX_TEST_SOURCES ../src/database/sqlserver/SqlServerDialectTest.cpp)
+    if(ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS)
+        list(APPEND ORM_CXX_TEST_SOURCES database/sqlserver/SqlServerIntegrationTest.cpp)
+    endif()
+endif()
 
 if(ORM_CXX_ENABLE_POSTGRESQL_BACKEND)
     list(
@@ -189,7 +198,7 @@ if(ORM_CXX_ENABLE_POSTGRESQL_BACKEND)
     find_package(PostgreSQL REQUIRED)
     target_link_libraries(orm-cxx-UT PRIVATE PostgreSQL::PostgreSQL)
 endif()
-foreach(backend POSTGRESQL MYSQL MARIADB)
+foreach(backend POSTGRESQL MYSQL MARIADB SQLSERVER)
     string(TOLOWER "${backend}" backend_lower)
     set(orm_cxx_${backend_lower}_integration_enabled false)
     if(ORM_CXX_ENABLE_${backend}_BACKEND AND ORM_CXX_ENABLE_${backend}_INTEGRATION_TESTS)
@@ -212,7 +221,7 @@ set_target_properties(
 )
 add_test(NAME orm-cxx-static-plan-allocations COMMAND orm-cxx-static-plan-allocations)
 set_tests_properties(orm-cxx-static-plan-allocations PROPERTIES LABELS "unit;query;allocation")
-foreach(component SQLITE3 POSTGRESQL MYSQL)
+foreach(component SQLITE3 POSTGRESQL MYSQL ODBC)
     if(ORM_CXX_SOCI_${component}_TARGET)
         target_include_directories(
             orm-cxx-UT SYSTEM PRIVATE "$<TARGET_PROPERTY:${ORM_CXX_SOCI_${component}_TARGET},INCLUDE_DIRECTORIES>"
@@ -233,12 +242,14 @@ set_tests_properties(orm-cxx-static-plan-allocations PROPERTIES WORKING_DIRECTOR
 
 add_test(
     NAME orm-cxx-UT
-    COMMAND orm-cxx-UT --gtest_filter=-DatabaseTest/*:Postgresql/*:PostgresqlTestSchemaTest.*:PostgresConnectionTest.*
+    COMMAND
+        orm-cxx-UT
+        --gtest_filter=-DatabaseTest/*:Postgresql/*:PostgresqlTestSchemaTest.*:PostgresConnectionTest.*:SqlServerIntegrationTest.*
     WORKING_DIRECTORY "${orm_cxx_test_working_directory}"
 )
 set_tests_properties(orm-cxx-UT PROPERTIES LABELS "unit;core")
 
-foreach(backend Sqlite Postgresql Mysql Mariadb)
+foreach(backend Sqlite Postgresql Mysql Mariadb SqlServer)
     string(TOUPPER "${backend}" backend_upper)
     string(TOLOWER "${backend}" backend_lower)
     if(ORM_CXX_ENABLE_${backend_upper}_BACKEND AND (backend STREQUAL "Sqlite"
@@ -255,6 +266,17 @@ foreach(backend Sqlite Postgresql Mysql Mariadb)
         )
     endif()
 endforeach()
+if(ORM_CXX_ENABLE_SQLSERVER_BACKEND AND ORM_CXX_ENABLE_SQLSERVER_INTEGRATION_TESTS)
+    add_test(
+        NAME orm-cxx-sqlserver-integration
+        COMMAND orm-cxx-UT --gtest_filter=SqlServerIntegrationTest.*
+        WORKING_DIRECTORY "${orm_cxx_test_working_directory}"
+    )
+    set_tests_properties(
+        orm-cxx-sqlserver-integration PROPERTIES LABELS "integration;backend-sqlserver" FAIL_REGULAR_EXPRESSION
+                                                 "\\[  PASSED  \\] 0 tests"
+    )
+endif()
 if(ORM_CXX_ENABLE_POSTGRESQL_BACKEND AND ORM_CXX_ENABLE_POSTGRESQL_INTEGRATION_TESTS)
     add_test(
         NAME orm-cxx-postgresql-integration
@@ -321,7 +343,15 @@ if(VCPKG_TARGET_TRIPLET)
     list(APPEND orm_cxx_consumer_common_configure_arguments "-DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET}")
 endif()
 
-function(orm_cxx_add_consumer_profile profile sqlite_enabled postgresql_enabled mysql_enabled mariadb_enabled)
+function(
+    orm_cxx_add_consumer_profile
+    profile
+    sqlite_enabled
+    postgresql_enabled
+    mysql_enabled
+    mariadb_enabled
+    sqlserver_enabled
+)
     set(binary_dir "${PROJECT_BINARY_DIR}/consumer-${profile}-test")
     set(configure_test "orm-cxx-consumer-${profile}-configure")
     set(build_test "orm-cxx-consumer-${profile}-build")
@@ -334,6 +364,7 @@ function(orm_cxx_add_consumer_profile profile sqlite_enabled postgresql_enabled 
         "-DORM_CXX_ENABLE_POSTGRESQL_BACKEND=${postgresql_enabled}"
         "-DORM_CXX_ENABLE_MYSQL_BACKEND=${mysql_enabled}"
         "-DORM_CXX_ENABLE_MARIADB_BACKEND=${mariadb_enabled}"
+        "-DORM_CXX_ENABLE_SQLSERVER_BACKEND=${sqlserver_enabled}"
     )
 
     add_test(NAME "${configure_test}" COMMAND "${CMAKE_COMMAND}" ${configure_arguments})
@@ -341,7 +372,11 @@ function(orm_cxx_add_consumer_profile profile sqlite_enabled postgresql_enabled 
     # The conformance job also builds the full test suite and compile contracts, so it takes only the four
     # core/SQLite/PostgreSQL combinations.
     set(shard 1)
-    if(mysql_enabled OR mariadb_enabled)
+    if(sqlserver_enabled AND mariadb_enabled)
+        set(shard 4)
+    elseif(sqlserver_enabled)
+        set(shard 3)
+    elseif(mysql_enabled OR mariadb_enabled)
         set(shard 2)
     endif()
     set(labels "consumer;${profile};consumer-shard-${shard}")
@@ -368,11 +403,14 @@ function(orm_cxx_add_consumer_profile profile sqlite_enabled postgresql_enabled 
 endfunction()
 
 # Exercise every subset of the drivers installed for this build, including core-only.
-foreach(mask RANGE 0 15)
+set(consumer_backends SQLITE POSTGRESQL MYSQL MARIADB SQLSERVER)
+list(LENGTH consumer_backends consumer_backend_count)
+math(EXPR last_consumer_mask "(1 << ${consumer_backend_count}) - 1")
+foreach(mask RANGE 0 ${last_consumer_mask})
     set(profile_parts)
     set(profile_available ON)
     set(index 0)
-    foreach(backend SQLITE POSTGRESQL MYSQL MARIADB)
+    foreach(backend IN LISTS consumer_backends)
         math(EXPR selected "(${mask} >> ${index}) & 1")
         string(TOLOWER "${backend}" backend_lower)
         set(${backend_lower}_enabled OFF)
@@ -393,6 +431,7 @@ foreach(mask RANGE 0 15)
         endif()
         orm_cxx_add_consumer_profile(
             "${profile}" ${sqlite_enabled} ${postgresql_enabled} ${mysql_enabled} ${mariadb_enabled}
+            ${sqlserver_enabled}
         )
     endif()
 endforeach()
